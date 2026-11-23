@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import * as ipc from "../../ipc/client";
 import { useSecurityStore } from "../../stores/security";
+import { downloadPct, phaseText, RELEASES_URL, useUpdateStore } from "../../stores/update";
 import { errText } from "../../lib/errors";
 import { isTauri } from "../../hooks/useIsTauri";
 import type { BootErrorKind } from "../../types";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Notice } from "../ui/Notice";
+import { ProgressBar } from "../ui/ProgressBar";
 import { DragStrip } from "../ui/WindowControls";
 import appIcon from "../../../src-tauri/icons/128x128@2x.png";
 
@@ -17,11 +19,107 @@ import appIcon from "../../../src-tauri/icons/128x128@2x.png";
 const SUMMARY: Record<BootErrorKind, string> = {
   keyring_missing: "数据文件夹中缺少密钥信息（keyring.json），无法打开空间。请将该文件放回原位置，或从备份恢复。",
   keyring_damaged: "密钥信息（keyring.json）已损坏，且无法自动修复。请从备份恢复。",
-  newer_version: "数据由更高版本的 Trove 创建。请安装最新版本后重试。",
+  newer_version: "数据由更高版本的 Trove 创建，更新后即可打开。",
   library_unreadable: "空间文件无法打开，可能已损坏。请从备份恢复。",
   data_dir: "无法访问数据文件夹。请检查磁盘空间和文件夹权限。",
   other: "启动过程中出现错误。",
 };
+
+/** Data from a newer Trove: the one remedy is a newer Trove, so offer it right
+ *  here. The updater needs no session (it only reads ui.json). Checks on open
+ *  unless the user turned automatic checks off. */
+function UpdateCard() {
+  const info = useUpdateStore((s) => s.info);
+  const phase = useUpdateStore((s) => s.phase);
+  const error = useUpdateStore((s) => s.error);
+  const channel = useUpdateStore((s) => s.channel);
+  const check = useUpdateStore((s) => s.check);
+  const install = useUpdateStore((s) => s.install);
+  const setChannel = useUpdateStore((s) => s.setChannel);
+  const [version, setVersion] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    void ipc
+      .appEnvironment()
+      .then((e) => !cancelled && setVersion(e?.version ?? null))
+      .catch(() => {});
+    void ipc
+      .getUiPrefs()
+      .then((p) => {
+        if (!cancelled && p.updateAuto) void useUpdateStore.getState().check({ silent: true });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const current = info && info.channel === channel ? info : null;
+  const available = current?.available ? current : null;
+  const updating = phase.kind === "downloading" || phase.kind === "installing";
+
+  const status =
+    phaseText(phase) ??
+    (available
+      ? available.date && `发布于 ${available.date}`
+      : current
+        ? channel === "stable"
+          ? "正式版暂无更新"
+          : "暂无可用更新"
+        : version && `当前版本 ${version}`);
+
+  const openReleases = () => void ipc.openUrl(RELEASES_URL).catch(() => {});
+
+  let action: React.ReactNode;
+  if (available || updating)
+    action = (
+      <Button variant="primary" size="sm" onClick={() => void install()} loading={updating}>
+        {updating ? "正在更新" : "下载并安装"}
+      </Button>
+    );
+  else if (current && channel === "stable")
+    // The data may come from a preview build.
+    action = (
+      <Button size="sm" onClick={() => void setChannel("beta").catch(() => {})} loading={phase.kind === "checking"}>
+        检查预览版
+      </Button>
+    );
+  else
+    action = (
+      <Button variant="primary" size="sm" onClick={() => void check()} loading={phase.kind === "checking"}>
+        检查更新
+      </Button>
+    );
+
+  return (
+    <div className="flex w-full flex-col gap-3">
+      <div className="flex w-full flex-col gap-3 rounded-xl border border-app-border bg-app-panel px-4 py-3">
+        <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate text-sm font-medium">
+              {available ? `新版本 ${available.latestVersion}` : "软件更新"}
+            </span>
+            {status && <span className="truncate text-xs tabular-nums text-app-muted">{status}</span>}
+          </div>
+          {action}
+        </div>
+        {phase.kind === "downloading" && <ProgressBar value={downloadPct(phase)} />}
+      </div>
+      {error && !updating && (
+        <Notice tone="danger">
+          <div className="flex flex-col items-start gap-1">
+            <span>{error}</span>
+            <button type="button" onClick={openReleases} className="text-app-accent hover:underline">
+              前往下载页
+            </button>
+          </div>
+        </Notice>
+      )}
+    </div>
+  );
+}
 
 /** Startup failed (R4.1, ADR-045). The backend has no session, so this
  *  screen only offers what works without one: open the data folder,
@@ -32,8 +130,11 @@ export function BootErrorScreen() {
   const [pendingImport, setPendingImport] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const updating = useUpdateStore((s) => s.phase.kind === "downloading" || s.phase.kind === "installing");
 
   if (!bootError) return null;
+
+  const newer = bootError.kind === "newer_version";
 
   const relaunch = async () => {
     const { relaunch } = await import("@tauri-apps/plugin-process");
@@ -84,15 +185,30 @@ export function BootErrorScreen() {
           <div className="text-sm text-app-secondary [text-wrap:balance]">{SUMMARY[bootError.kind] ?? SUMMARY.other}</div>
         </div>
 
-        <div className="flex flex-wrap justify-center gap-2">
-          <Button onClick={openFolder}>打开数据文件夹</Button>
-          <Button onClick={pickBackup} disabled={busy}>
-            从备份恢复…
-          </Button>
-          <Button variant="primary" onClick={() => void relaunch()} disabled={busy}>
-            重试
-          </Button>
-        </div>
+        {newer ? (
+          <>
+            <UpdateCard />
+            {/* Retrying can't help here: the same build reads the same data. */}
+            <div className="-mt-3 flex flex-wrap justify-center gap-1">
+              <Button variant="ghost" size="sm" className="text-app-secondary" onClick={openFolder}>
+                打开数据文件夹
+              </Button>
+              <Button variant="ghost" size="sm" className="text-app-secondary" onClick={pickBackup} disabled={busy || updating}>
+                从备份恢复…
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button onClick={openFolder}>打开数据文件夹</Button>
+            <Button onClick={pickBackup} disabled={busy}>
+              从备份恢复…
+            </Button>
+            <Button variant="primary" onClick={() => void relaunch()} disabled={busy}>
+              重试
+            </Button>
+          </div>
+        )}
 
         {error && <Notice tone="danger">{error}</Notice>}
 

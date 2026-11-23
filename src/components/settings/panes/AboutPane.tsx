@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import * as ipc from "../../../ipc/client";
 import { isTauri } from "../../../hooks/useIsTauri";
 import { formatDayDivider, formatMessageTime } from "../../../lib/datetime";
-import { formatBytes } from "../../../lib/media";
 import { toast } from "../../../stores/toast";
-import { useUpdateStore } from "../../../stores/update";
+import { downloadPct, phaseText, RELEASES_URL, useUpdateStore } from "../../../stores/update";
 import type { AppEnvironment } from "../../../types";
 import { Button } from "../../ui/Button";
 import { Notice } from "../../ui/Notice";
+import { ProgressBar } from "../../ui/ProgressBar";
 import { Segmented } from "../../ui/Segmented";
 import { Switch } from "../../ui/Switch";
 import { Group, Page, Row } from "../SettingsKit";
@@ -105,20 +105,14 @@ export function AboutPane() {
   const available = info?.available && info.channel === channel ? info : null;
   const busy = phase.kind === "downloading" || phase.kind === "installing";
 
-  let status: string | undefined;
-  if (phase.kind === "checking") status = "正在检查…";
-  else if (phase.kind === "downloading")
-    status =
-      phase.total !== null
-        ? `正在下载 ${formatBytes(phase.downloaded)} / ${formatBytes(phase.total)}`
-        : `正在下载 ${formatBytes(phase.downloaded)}`;
-  else if (phase.kind === "installing") status = "正在安装，随后自动重启";
-  else if (available) status = available.date ? `发布于 ${available.date}` : undefined;
-  else if (info && info.channel === channel) status = `已是最新版本 · ${when(info.checkedAt)}检查`;
-  else if (lastCheck) status = `上次检查：${when(lastCheck)}`;
+  let status = phaseText(phase);
+  if (status === undefined) {
+    if (available) status = available.date ? `发布于 ${available.date}` : undefined;
+    else if (info && info.channel === channel) status = `已是最新版本 · ${when(info.checkedAt)}检查`;
+    else if (lastCheck) status = `上次检查：${when(lastCheck)}`;
+  }
 
-  const pct =
-    phase.kind === "downloading" && phase.total ? Math.min(100, (phase.downloaded / phase.total) * 100) : null;
+  const pct = downloadPct(phase);
 
   const copyEnv = async () => {
     if (!env) return;
@@ -149,18 +143,7 @@ export function AboutPane() {
           expanded={
             phase.kind === "downloading" || available?.notes ? (
               <>
-                {phase.kind === "downloading" && (
-                  <div className="h-1 overflow-hidden rounded-full bg-app-subtle">
-                    <div
-                      className={
-                        pct === null
-                          ? "h-full w-1/3 animate-pulse rounded-full bg-app-accent"
-                          : "h-full rounded-full bg-app-accent transition-[width] duration-fast"
-                      }
-                      style={pct === null ? undefined : { width: `${pct}%` }}
-                    />
-                  </div>
-                )}
+                {phase.kind === "downloading" && <ProgressBar value={pct} />}
                 {available?.notes && <ReleaseNotes text={available.notes} />}
               </>
             ) : undefined
@@ -201,7 +184,7 @@ export function AboutPane() {
       {error && <Notice tone="danger">{error}</Notice>}
 
       <Group title="帮助">
-        <Row label="更新日志" onClick={() => open(`${REPO}/releases`)} />
+        <Row label="更新日志" onClick={() => open(RELEASES_URL)} />
         <Row label="反馈问题" onClick={() => open(issueUrl(env))} />
         <Row
           label="日志文件夹"

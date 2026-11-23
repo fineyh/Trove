@@ -2,6 +2,7 @@ import { create } from "zustand";
 import * as ipc from "../ipc/client";
 import { isTauri } from "../hooks/useIsTauri";
 import { errText } from "../lib/errors";
+import { formatBytes } from "../lib/media";
 import type { UpdateChannel, UpdateInfo } from "../types";
 
 /**
@@ -13,7 +14,7 @@ import type { UpdateChannel, UpdateInfo } from "../types";
  * version manifest; failures are silent.
  */
 
-type Phase =
+export type Phase =
   | { kind: "idle" }
   | { kind: "checking" }
   | { kind: "downloading"; downloaded: number; total: number | null }
@@ -85,6 +86,29 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     set({ auto: on });
   },
 }));
+
+export const RELEASES_URL = "https://github.com/fineyh/Trove/releases";
+
+/** Status line while checking / downloading / installing; undefined when idle. */
+export function phaseText(phase: Phase): string | undefined {
+  switch (phase.kind) {
+    case "checking":
+      return "正在检查…";
+    case "downloading":
+      return phase.total !== null
+        ? `正在下载 ${formatBytes(phase.downloaded)} / ${formatBytes(phase.total)}`
+        : `正在下载 ${formatBytes(phase.downloaded)}`;
+    case "installing":
+      return "正在安装，随后自动重启";
+    default:
+      return undefined;
+  }
+}
+
+/** Download progress 0–100, or null when unknown / not downloading. */
+export function downloadPct(phase: Phase): number | null {
+  return phase.kind === "downloading" && phase.total ? (phase.downloaded / phase.total) * 100 : null;
+}
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
