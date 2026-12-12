@@ -110,7 +110,7 @@ export function ItemsViewer({
       else if (key === "-" || key === "_") zoomOut();
       else if (key === "0") resetView();
       else if (key === "i" || key === "I") togglePanel();
-      else if (key === "f" || key === "F") flipFavorite();
+      else if (key === "s" || key === "S") flipFavorite();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

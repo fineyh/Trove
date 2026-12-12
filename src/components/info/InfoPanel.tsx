@@ -264,7 +264,7 @@ export function FavoriteButton({
 }) {
   return (
     <IconButton
-      label={(favorite ? "取消收藏" : "收藏") + (shortcut ? "  F" : "")}
+      label={(favorite ? "取消收藏" : "收藏") + (shortcut ? "  S" : "")}
       tipSide="bottom"
       size={size}
       icon={<Heart size={size === "sm" ? 16 : 18} fill={favorite ? "currentColor" : "none"} />}

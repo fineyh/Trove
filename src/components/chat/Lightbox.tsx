@@ -124,7 +124,7 @@ export function Lightbox({ convId }: LightboxProps) {
       else if (key === "-" || key === "_") zoomOut();
       else if (key === "0") resetView();
       else if (key === "i" || key === "I") togglePanel();
-      else if ((key === "f" || key === "F") && current?.media && lib) void toggleFavorite(lib, current.media);
+      else if ((key === "s" || key === "S") && current?.media && lib) void toggleFavorite(lib, current.media);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
