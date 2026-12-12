@@ -143,7 +143,7 @@ export function ItemsViewer({
     <div data-immersive className="dark fixed inset-0 z-50 flex bg-black/90 text-app-fg">
       <div className="flex min-w-0 flex-1 flex-col" onClick={onClose}>
         <ViewerBar
-          when={current}
+          when={shown?.media ? { takenAt: shown.media.takenAt, takenOffset: shown.media.takenOffset, createdAt: shown.createdAt } : current}
           percent={percent}
           zoomed={zoomed}
           onResetZoom={resetView}
@@ -255,6 +255,7 @@ export function ItemsViewer({
             // Already on the map: close the viewer onto this photo.
             onShowOnMap={from === "map" ? onClose : undefined}
             onCaptionSaved={(c) => setMessage((m) => (m ? { ...m, caption: c } : m))}
+            onTimeSaved={(next) => setMessage((m) => (m?.id === next.id ? next : m))}
           />
         ) : (
           <div className="w-[320px] shrink-0 border-l border-app-border bg-app-panel" />

@@ -60,6 +60,10 @@ CREATE TABLE media (
   -- minutes of the place it was taken, so it shows the clock time there.
   taken_at     INTEGER,
   taken_offset INTEGER,
+  -- The time the user gave it instead (ADR-065), both or neither. What the
+  -- file says stays above, so it can be put back and re-read freely.
+  set_at       INTEGER,
+  set_offset   INTEGER,
   -- Audio: loudness bars for the bubble, one byte each (ADR-058).
   peaks        BLOB,
   -- Favorite since (UTC ms); NULL = not a favorite. On the file, not the

@@ -163,6 +163,7 @@ pub fn run() {
             commands::messages::send_text,
             commands::messages::set_caption,
             commands::info::media_details,
+            commands::info::set_media_time,
             commands::marks::set_favorite,
             commands::marks::list_favorites,
             commands::marks::list_tags,

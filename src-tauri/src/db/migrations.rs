@@ -7,7 +7,7 @@ const SCHEMA_SQL: &str = include_str!("schema.sql");
 
 /// 当前代码能理解的最高 schema 版本。改 `schema.sql` 时必须同时 bump 这个常量
 /// 并补一条 `V{N}_TO_V{N+1}`，否则老库升不上来、新库会被下面的守卫拒绝。
-pub const SCHEMA_LATEST: i64 = 12;
+pub const SCHEMA_LATEST: i64 = 13;
 
 const V1_TO_V2: &str = "
 ALTER TABLE conversations ADD COLUMN enc_kdf_salt BLOB;
@@ -286,6 +286,12 @@ CREATE TABLE media_tags (
 CREATE INDEX idx_media_tags_tag ON media_tags(tag_id);
 ";
 
+/// v13 (2026-12): a time set by the user, beside the file's own (ADR-065).
+const V12_TO_V13: &str = "
+ALTER TABLE media ADD COLUMN set_at INTEGER;
+ALTER TABLE media ADD COLUMN set_offset INTEGER;
+";
+
 /// [step] for a rebuild: foreign keys off around it (a no-op inside a
 /// transaction, so it has to be here), then checked before they come back on.
 fn rebuild_step(conn: &Connection, to_version: i64, sql: &str) -> AppResult<()> {
@@ -385,6 +391,9 @@ pub fn run(conn: &Connection) -> AppResult<()> {
     }
     if version < 12 {
         step(conn, 12, V11_TO_V12)?;
+    }
+    if version < 13 {
+        step(conn, 13, V12_TO_V13)?;
     }
     Ok(())
 }

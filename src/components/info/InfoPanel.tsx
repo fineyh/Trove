@@ -1,6 +1,5 @@
 import {
   AudioLines,
-  Calendar,
   Camera,
   Eye,
   File as FileIcon,
@@ -13,7 +12,6 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as ipc from "../../ipc/client";
 import { cn } from "../../lib/cn";
-import { formatFullDateTime, formatTakenTime, formatUtcOffset } from "../../lib/datetime";
 import { formatBytes, formatDuration, isImageMedia } from "../../lib/media";
 import { formatViewTime, formatWatch } from "../../lib/statsPeriod";
 import { useIsDark } from "../../lib/useIsDark";
@@ -27,6 +25,8 @@ import { ViewHistoryDialog } from "../stats/ViewHistoryDialog";
 import { IconButton } from "../ui/Button";
 import { useEscapeLayer } from "../ui/Modal";
 import { MiniMap } from "./MiniMap";
+import { Facts, Row } from "./Row";
+import { TimeField } from "./TimeField";
 import { TagsField } from "./TagsField";
 import { toggleFavorite } from "../../stores/favorites";
 
@@ -47,6 +47,8 @@ interface InfoPanelProps {
   onCaptionSaved?: (caption: string | null) => void;
   /** Dock: favorited or not, likewise. */
   onFavoriteChange?: (favorite: boolean) => void;
+  /** Its time was changed: the message as it is now, likewise. */
+  onTimeSaved?: (message: Message) => void;
 }
 
 /**
@@ -63,12 +65,16 @@ export function InfoPanel({
   onShowOnMap,
   onCaptionSaved,
   onFavoriteChange,
+  onTimeSaved,
 }: InfoPanelProps) {
   const media = message.media!;
   // Keyed by file, so a re-read for the same file doesn't blank the rows first.
   const [loaded, setLoaded] = useState<{ key: string; d: MediaDetails } | null>(null);
   const detailsKey = `${lib}:${media.id}`;
   const details = loaded?.key === detailsKey ? loaded.d : null;
+  // Whose time shows (the file's or the user's) is in there too. It may also
+  // be changed in the other panel: the viewer's, over the docked one.
+  const [timeRev, setTimeRev] = useState(0);
   const [history, setHistory] = useState<ItemHistory | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const mapEnabled = useMapEnabled();
@@ -89,7 +95,7 @@ export function InfoPanel({
     return () => {
       live = false;
     };
-  }, [lib, media.id, thumbMade]);
+  }, [lib, media.id, thumbMade, timeRev, media.takenAt, media.takenOffset]);
 
   useEffect(() => {
     let live = true;
@@ -130,7 +136,9 @@ export function InfoPanel({
         {onClose && <IconButton label="收起" size="sm" icon={<PanelRightClose size={16} />} onClick={onClose} />}
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-5">
+      {/* The gutter is kept (10 + 2 = the left 12), so opening the time editor
+          doesn't shift everything when the scrollbar comes in. */}
+      <div className="min-h-0 flex-1 overflow-y-auto pb-5 pl-3 pr-0.5 [scrollbar-gutter:stable]">
         {place === "dock" && thumb && (
           <button
             type="button"
@@ -149,7 +157,16 @@ export function InfoPanel({
 
         <div className="mx-2 my-2 h-px bg-app-border" />
 
-        <TimeRow message={message} />
+        <TimeField
+          key={message.id}
+          lib={lib}
+          message={message}
+          details={details}
+          onSaved={(m) => {
+            setTimeRev((r) => r + 1);
+            onTimeSaved?.(m);
+          }}
+        />
 
         <Row
           icon={<KindIcon media={media} />}
@@ -347,89 +364,11 @@ function CaptionField({
   );
 }
 
-// ─── Rows ───────────────────────────────────────────────────────────────────
-
-function Row({
-  icon,
-  title,
-  sub,
-  tip,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  title: React.ReactNode;
-  sub?: React.ReactNode;
-  tip?: string;
-  onClick?: () => void;
-}) {
-  const body = (
-    <>
-      <span className="flex h-5 w-4 shrink-0 items-center justify-center text-app-muted">{icon}</span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-sm leading-5">{title}</span>
-        {sub && <span className="text-xs leading-[18px] text-app-secondary">{sub}</span>}
-      </span>
-    </>
-  );
-  const cls = "flex w-full gap-3 rounded-lg px-2 py-2 text-left";
-  return onClick ? (
-    <button
-      type="button"
-      onClick={onClick}
-      data-tip={tip}
-      className={cn(cls, "transition-colors duration-fast hover:bg-app-hover/5 active:bg-app-hover/10")}
-    >
-      {body}
-    </button>
-  ) : (
-    <div className={cls} data-tip={tip}>
-      {body}
-    </div>
-  );
-}
-
-/** A line of short facts. `spaced` sets them apart like a camera readout. */
-function Facts({ items, status, spaced }: { items: (string | null)[]; status?: MediaPayload["status"]; spaced?: boolean }) {
-  const shown = items.filter((x): x is string => !!x);
-  return (
-    <span className={cn("flex flex-wrap items-center tabular-nums", spaced ? "gap-x-3" : "gap-x-1.5")}>
-      {shown.map((t, i) => (
-        <span key={i} className="flex items-center gap-1.5">
-          {!spaced && i > 0 && <span className="text-app-muted">·</span>}
-          {t}
-        </span>
-      ))}
-      {status === "offline" && <span className="text-app-warning">· 离线</span>}
-      {status === "missing" && <span className="text-app-danger">· 缺失</span>}
-    </span>
-  );
-}
-
-function TimeRow({ message }: { message: Message }) {
-  const media = message.media!;
-  if (media.takenAt == null) {
-    return <Row icon={<Calendar size={16} />} title={formatFullDateTime(message.createdAt)} sub="导入时间" />;
-  }
-  const offset = media.takenOffset ?? 0;
-  return (
-    <Row
-      icon={<Calendar size={16} />}
-      title={formatTakenTime(media.takenAt, offset)}
-      sub={<Facts items={[formatUtcOffset(offset), `导入于 ${dateOnly(message.createdAt)}`]} />}
-    />
-  );
-}
-
 function KindIcon({ media }: { media: MediaPayload }) {
   if (isImageMedia(media)) return <ImageIcon size={16} />;
   if (media.kind === "video") return <Film size={16} />;
   if (media.kind === "audio") return <AudioLines size={16} />;
   return <FileIcon size={16} />;
-}
-
-function dateOnly(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
 function trimZero(s: string): string {

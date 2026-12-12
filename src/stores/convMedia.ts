@@ -46,6 +46,9 @@ interface ConvMediaState {
   ensureContains: (convId: number, messageId: number) => Promise<void>;
   /** Drop every cache (library switched). */
   reset: () => void;
+  /** Re-fetch the span already held, in place, after a background change. An
+   *  open viewer or grid reads this list: dropping it would blank them. */
+  refresh: (convId: number) => Promise<void>;
   /** Forget a conversation's cache — the media set changed underneath us. */
   invalidate: (convId: number) => void;
   /** Drop one item locally, the way `messages.remove` does, so the grid and
@@ -133,6 +136,41 @@ export const useConvMediaStore = create<ConvMediaState>((set, get) => ({
       // No growth means the page came back empty or fully deduped — stop
       // rather than spin on the same cursor.
       if ((get().byConv[convId]?.length ?? 0) === before) return;
+    }
+  },
+
+  refresh: async (convId) => {
+    const s = get();
+    const held = s.byConv[convId];
+    if (!held) return;
+    if (held.length === 0) return get().load(convId);
+    const lib = currentLib();
+    // All of it is held: take all of it, an item may now come before the first.
+    const whole = s.hasMore[convId] === false;
+    const oldest = held[0];
+    try {
+      const list = await ipc.listConvMedia(lib, {
+        convId,
+        from: whole ? undefined : { createdAt: oldest.createdAt, id: oldest.id },
+        limit: -1,
+      });
+      if (!stillOn(lib)) return;
+      set((st) => {
+        const current = st.byConv[convId];
+        if (!current) return {};
+        // A `loadOlder` may have landed while we waited: keep what it added.
+        const have = new Set(list.map((m) => m.id));
+        const below = whole
+          ? []
+          : current.filter(
+              (m) =>
+                !have.has(m.id) &&
+                (m.createdAt < oldest.createdAt || (m.createdAt === oldest.createdAt && m.id < oldest.id)),
+            );
+        return { byConv: { ...st.byConv, [convId]: [...below, ...list] } };
+      });
+    } catch (e) {
+      if (stillOn(lib)) toast.error("无法加载内容", e);
     }
   },
 

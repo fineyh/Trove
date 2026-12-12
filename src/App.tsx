@@ -195,7 +195,8 @@ function useBackendEvents() {
         void useConversationsStore.getState().refresh();
         // The watcher / volume monitor changed this conversation's media set,
         // so the viewer+grid cache is stale whether or not it is on screen.
-        useConvMediaStore.getState().invalidate(payload.convId);
+        // In place, or an open viewer would go blank.
+        void useConvMediaStore.getState().refresh(payload.convId);
         if (useSessionStore.getState().activeConversationId === payload.convId) {
           // In place: a reload would throw a reader of old messages back to
           // the newest page (todo 2.5).
@@ -210,7 +211,7 @@ function useBackendEvents() {
         void useConversationsStore.getState().refresh();
         const activeId = useSessionStore.getState().activeConversationId;
         if (activeId !== null) {
-          useConvMediaStore.getState().invalidate(activeId);
+          void useConvMediaStore.getState().refresh(activeId);
           void useMessagesStore.getState().refresh(activeId);
         }
         // Files on the returning volume can be thumbnailed now.

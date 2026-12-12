@@ -170,6 +170,12 @@ textarea:focus-visible {
   background: transparent;
 }
 
+/* Date and time fields with their own calendar beside them: no browser
+   picker button. */
+.time-input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
 /* ─── Recap (ADR-057) ──────────────────────────────────────────────────────
    Each page's parts rise in one after another (--i), columns grow from the
    axis. The reduced-motion rule below cuts them to nothing. */

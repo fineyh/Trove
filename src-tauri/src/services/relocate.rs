@@ -133,6 +133,13 @@ pub fn relocate_media(lib: &str, media_id: i64, new_path: &Path) -> AppResult<Re
                     "UPDATE media SET state = 'live' WHERE id = ?1 AND state != 'live'",
                     params![dest_id],
                 )?;
+                // A time the user set goes along (ADR-065).
+                conn.execute(
+                    "UPDATE media SET set_at = o.set_at, set_offset = o.set_offset
+                     FROM (SELECT set_at, set_offset FROM media WHERE id = ?2) AS o
+                     WHERE media.id = ?1 AND media.set_at IS NULL",
+                    params![dest_id, media_id],
+                )?;
                 conn.execute("DELETE FROM media WHERE id = ?1", params![media_id])?;
                 return Ok(RelocateOutcome::Merged {
                     absorbed_media_id: media_id,

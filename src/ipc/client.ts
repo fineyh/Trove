@@ -429,6 +429,11 @@ export async function mediaDetails(lib: string, mediaId: number): Promise<MediaD
   return invoke<MediaDetails>("media_details", { lib, mediaId });
 }
 
+/** `null` goes back to the file's own time (ADR-065). */
+export async function setMediaTime(lib: string, mediaId: number, time: { at: number; offset: number } | null): Promise<void> {
+  await invoke("set_media_time", { lib, mediaId, at: time?.at ?? null, offset: time?.offset ?? null });
+}
+
 // ─── Favorites and tags (ADR-063): on the file, not the message ─────────────
 
 export async function setFavorite(lib: string, mediaId: number, favorite: boolean): Promise<void> {

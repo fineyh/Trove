@@ -48,6 +48,8 @@ struct MediaRow {
     thumb_scanned: i64,
     taken_at: Option<i64>,
     taken_offset: Option<i64>,
+    /// Set by the user (ADR-065): time and offset.
+    set_time: Option<(i64, i64)>,
     /// Audio waveform (ADR-058). `thumb_scanned` says it is done, so it must
     /// travel with it or the new library never makes it again.
     peaks: Option<Vec<u8>>,
@@ -131,7 +133,8 @@ fn read(c: &Connection, conv_id: i64) -> AppResult<Snapshot> {
     let media = c
         .prepare(
             "SELECT id, volume_id, relpath, size_bytes, mtime, blake3, kind, width, height, duration_ms,
-                    state, lat, lon, meta_scanned, thumb_scanned, taken_at, taken_offset, peaks, favorited_at
+                    state, lat, lon, meta_scanned, thumb_scanned, taken_at, taken_offset, peaks, favorited_at,
+                    set_at, set_offset
              FROM media WHERE id IN (SELECT media_id FROM messages WHERE conv_id = ?1)",
         )?
         .query_map([conv_id], |r| {
@@ -155,6 +158,7 @@ fn read(c: &Connection, conv_id: i64) -> AppResult<Snapshot> {
                 taken_offset: r.get(16)?,
                 peaks: r.get(17)?,
                 favorited_at: r.get(18)?,
+                set_time: r.get::<_, Option<i64>>(19)?.zip(r.get(20)?),
                 tags: Vec::new(),
             })
         })?
@@ -305,6 +309,12 @@ fn write(c: &Connection, s: &Snapshot) -> AppResult<i64> {
             tx.execute(
                 "UPDATE media SET favorited_at = COALESCE(favorited_at, ?1) WHERE id = ?2",
                 params![at, id],
+            )?;
+        }
+        if let Some((at, offset)) = m.set_time {
+            tx.execute(
+                "UPDATE media SET set_at = ?1, set_offset = ?2 WHERE id = ?3 AND set_at IS NULL",
+                params![at, offset, id],
             )?;
         }
         for (name, at) in &m.tags {
@@ -550,7 +560,7 @@ mod tests {
         a.execute_batch(seed).unwrap();
         b.execute_batch(seed).unwrap();
         a.execute_batch(
-            "UPDATE media SET favorited_at = 42;
+            "UPDATE media SET favorited_at = 42, set_at = 77, set_offset = 480;
              INSERT INTO tags (id, name, created_at) VALUES (1, 'Sea', 5), (2, 'cat', 6);
              INSERT INTO media_tags VALUES (1, 1, 5), (1, 2, 6);",
         )
@@ -564,6 +574,8 @@ mod tests {
         write(&b, &read(&a, 1).unwrap()).unwrap();
         let fav: Option<i64> = b.query_row("SELECT favorited_at FROM media", [], |r| r.get(0)).unwrap();
         assert_eq!(fav, Some(42));
+        let set: (i64, i64) = b.query_row("SELECT set_at, set_offset FROM media", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(set, (77, 480));
         let names: Vec<String> = b
             .prepare("SELECT t.name FROM media_tags mt JOIN tags t ON t.id = mt.tag_id ORDER BY t.name")
             .unwrap()

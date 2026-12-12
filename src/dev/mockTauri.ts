@@ -70,6 +70,14 @@ function install() {
     id: ++mid, convId: 1, caption, playCount: 0, createdAt: now - ago,
     media: { id: mid, kind: "audio", width: null, height: null, durationMs, sizeBytes: 2_100_000, ext, name: `录音 ${mid}.${ext}`, status: "ok", hasThumb: false, hasGeo: false, takenAt: now - ago, takenOffset: 480, peaks: peaks ?? undefined },
   });
+  // What the files say, once the user has set another time (ADR-065).
+  const fileTaken = new Map<number, [number | null, number | null]>();
+  const fileTimes = (mediaId: number) => {
+    const m = messages.find((x) => x.media?.id === mediaId);
+    const [at, offset] = fileTaken.get(mediaId) ?? [m?.media?.takenAt ?? null, m?.media?.takenOffset ?? null];
+    const modified = (m?.createdAt ?? now) - 2 * D;
+    return { fileTakenAt: at, fileTakenOffset: offset, fileModifiedAt: modified, fileCreatedAt: modified + 2 * D + 5 * H };
+  };
   const messages = [
     img(4000, 3000, 3 * D + 3 * H, "IMG_3990", "ok", "千本鸟居，从山脚一路走上去"),
     img(3000, 4000, 3 * D + 3 * H - 20_000, "IMG_3991"),
@@ -278,7 +286,18 @@ function install() {
         width: m?.media?.width ?? null,
         height: m?.media?.height ?? null,
         camera: kind === "image" ? { model: "iPhone 15 Pro", lens: "iPhone 15 Pro back triple camera 6.765mm f/1.78", focalMm: 24, fNumber: 1.78, exposure: "1/120", iso: 80 } : null,
+        ...fileTimes(a.mediaId),
+        timeSet: fileTaken.has(a.mediaId),
       };
+    },
+    set_media_time: (a) => {
+      const m: any = messages.find((x) => x.media?.id === a.mediaId);
+      if (!m) return;
+      if (!fileTaken.has(a.mediaId)) fileTaken.set(a.mediaId, [m.media.takenAt, m.media.takenOffset]);
+      if (a.at === null) {
+        [m.media.takenAt, m.media.takenOffset] = fileTaken.get(a.mediaId)!;
+        fileTaken.delete(a.mediaId);
+      } else [m.media.takenAt, m.media.takenOffset] = [a.at, a.offset];
     },
     set_favorite: (a) => {
       if (a.favorite) favs.set(a.mediaId, favs.get(a.mediaId) ?? Date.now());

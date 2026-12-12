@@ -59,6 +59,8 @@ export function InfoDock() {
         onFavoriteChange={(on) =>
           setFetched((m) => (m?.media && m.id === message.id ? { ...m, media: { ...m.media, favorite: on } } : m))
         }
+        // It may move out of what the chat holds; the panel stays on it.
+        onTimeSaved={setFetched}
       />
     </div>
   );

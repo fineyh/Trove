@@ -130,7 +130,8 @@ fn load(c: &Connection, time: &str, from: i64, to: i64, offset: i64, hide_offlin
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-const TAKEN: &str = "(md.taken_at + COALESCE(md.taken_offset, ?3) * 60000)";
+const TAKEN: &str = 
+    "(COALESCE(md.set_at, md.taken_at) + COALESCE(md.set_offset, md.taken_offset, ?3) * 60000)";
 /// First time the file entered a conversation.
 const ADDED: &str = "(SELECT MIN(m.created_at) FROM messages m WHERE m.media_id = md.id) + 0 * ?3";
 

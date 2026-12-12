@@ -377,6 +377,13 @@ pub(crate) fn ingest_one(
             }
         }
 
+        // The user's own time for the file wins over what it says (ADR-065).
+        let created_at = if file_time {
+            conn.query_row("SELECT set_at FROM media WHERE id = ?1", params![media_id], |r| r.get::<_, Option<i64>>(0))?
+                .unwrap_or(created_at)
+        } else {
+            created_at
+        };
         conn.execute(
             // No caption: it's the user's to write (the file name shows meanwhile).
             "INSERT INTO messages (conv_id, media_id, caption, play_count, created_at)

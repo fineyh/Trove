@@ -44,7 +44,8 @@ export interface MediaPayload {
   /** Has a GPS position (can be shown on the map). */
   hasGeo: boolean;
   /** Capture time, UTC ms; `takenOffset` is the UTC offset in minutes where it
-   *  was taken. Shown as the clock time there, not converted (ADR-053). */
+   *  was taken. Shown as the clock time there, not converted (ADR-053). The
+   *  user's own, if they set one (ADR-065). */
   takenAt: number | null;
   takenOffset: number | null;
   /** Audio: loudness bars, 0–255, once made (ADR-058). */
@@ -82,6 +83,13 @@ export interface MediaDetails {
     exposure: string | null;
     iso: number | null;
   } | null;
+  /** The user gave it a time (ADR-065); `fileTakenAt` is what the file says. */
+  timeSet: boolean;
+  fileTakenAt: number | null;
+  fileTakenOffset: number | null;
+  /** The two times the system's file properties show. */
+  fileModifiedAt: number;
+  fileCreatedAt: number | null;
 }
 
 /** An item in a viewer over several conversations (map, favorites). */

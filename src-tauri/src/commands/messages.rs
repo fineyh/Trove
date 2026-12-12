@@ -29,7 +29,8 @@ pub struct MediaPayload {
     /// themselves only travel with the map's own query.
     pub has_geo: bool,
     /// Capture time, UTC ms, and the UTC offset (minutes) where it was taken.
-    /// Shown as the clock time there (ADR-053).
+    /// Shown as the clock time there (ADR-053). The user's, if they set one
+    /// (ADR-065).
     pub taken_at: Option<i64>,
     pub taken_offset: Option<i32>,
     /// Audio: loudness bars, 0–255 (ADR-058). Absent until made.
@@ -57,7 +58,7 @@ pub(crate) const MESSAGE_COLUMNS: &str = "
     md.relpath, md.state, COALESCE(v.online, 0),
     EXISTS (SELECT 1 FROM thumbs t WHERE t.media_id = md.id),
     md.kind IN ('image', 'video') AND md.lat IS NOT NULL AND md.lon IS NOT NULL,
-    md.taken_at, md.taken_offset, md.peaks,
+    COALESCE(md.set_at, md.taken_at), COALESCE(md.set_offset, md.taken_offset), md.peaks,
     COALESCE(md.thumb_scanned, 0) = 0 AND md.kind IN ('image', 'video'),
     md.favorited_at IS NOT NULL";
 
@@ -249,6 +250,9 @@ pub struct ListConvMediaArgs {
     pub conv_id: i64,
     #[serde(default)]
     pub before: Option<MessageCursor>,
+    /// Re-fetch everything from here on, for a refresh in place.
+    #[serde(default)]
+    pub from: Option<MessageCursor>,
     #[serde(default = "default_media_limit")]
     pub limit: i64,
 }
@@ -260,7 +264,7 @@ fn default_media_limit() -> i64 {
 /// One page of a conversation's media messages, oldest -> newest.
 #[tauri::command]
 pub fn list_conv_media(lib: String, args: ListConvMediaArgs) -> AppResult<Vec<MessagePayload>> {
-    fetch_page(&lib, args.conv_id, args.before.as_ref(), None, args.limit, true)
+    fetch_page(&lib, args.conv_id, args.before.as_ref(), args.from.as_ref(), args.limit, true)
 }
 
 /// Fetch specific messages (e.g. the ones an import just created).
@@ -415,6 +419,7 @@ mod tests {
                                  height INTEGER, duration_ms INTEGER, size_bytes INTEGER,
                                  relpath TEXT, state TEXT NOT NULL, lat REAL, lon REAL,
                                  taken_at INTEGER, taken_offset INTEGER, peaks BLOB,
+                                 set_at INTEGER, set_offset INTEGER,
                                  thumb_scanned INTEGER NOT NULL DEFAULT 0, favorited_at INTEGER);
              CREATE TABLE thumbs (media_id INTEGER PRIMARY KEY);
              CREATE TABLE messages (
@@ -422,7 +427,7 @@ mod tests {
                caption TEXT, play_count INTEGER DEFAULT 0, created_at INTEGER NOT NULL
              );
              INSERT INTO volumes VALUES (1, 0), (2, 1);
-             INSERT INTO media VALUES (1, 1, 'image', NULL, NULL, NULL, 1, 'a.HEIC', 'live', 35.0, 135.7, 1556881200000, 540, NULL, 1, NULL);",
+             INSERT INTO media VALUES (1, 1, 'image', NULL, NULL, NULL, 1, 'a.HEIC', 'live', 35.0, 135.7, 1556881200000, 540, NULL, NULL, NULL, 1, NULL);",
         )
         .unwrap();
         let rows = [
@@ -533,7 +538,7 @@ mod tests {
     fn missing_files_are_never_hidden() {
         let conn = fixture();
         conn.execute_batch(
-            "INSERT INTO media VALUES (2, 2, 'image', NULL, NULL, NULL, 1, 'b.jpg', 'broken', NULL, NULL, NULL, NULL, NULL, 0, NULL);
+            "INSERT INTO media VALUES (2, 2, 'image', NULL, NULL, NULL, 1, 'b.jpg', 'broken', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL);
              INSERT INTO messages (id, conv_id, media_id, created_at) VALUES (20, 1, 2, 950);",
         )
         .unwrap();

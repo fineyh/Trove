@@ -52,10 +52,13 @@ export function Lightbox({ convId }: LightboxProps) {
 
   // The clicked item may sit older than the media pages held so far (opened
   // from a chat message the user had scrolled back to); page until it's here.
+  // Also when it drops out of what's loaded while open: a new time (ADR-065)
+  // may put it further back.
+  const held = media.some((m) => m.id === activeId);
   useEffect(() => {
-    if (activeId === null) return;
+    if (activeId === null || held) return;
     void ensureContains(convId, activeId);
-  }, [convId, activeId, ensureContains]);
+  }, [convId, activeId, held, ensureContains]);
 
   const playable = useMemo(
     () => media.filter((m) => viewable(m)),

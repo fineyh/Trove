@@ -40,7 +40,7 @@ pub fn list_geotagged_media(lib: String) -> AppResult<Vec<GeotaggedMedia>> {
             "SELECT md.id, md.lat, md.lon, md.kind, md.state, v.online, md.relpath,
                     m.id AS msg_id, m.conv_id, m.created_at,
                     EXISTS (SELECT 1 FROM thumbs t WHERE t.media_id = md.id),
-                    md.taken_at, md.taken_offset
+                    COALESCE(md.set_at, md.taken_at), COALESCE(md.set_offset, md.taken_offset)
              FROM media md
              JOIN volumes v ON v.id = md.volume_id
              JOIN messages m ON m.media_id = md.id

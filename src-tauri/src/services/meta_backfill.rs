@@ -153,9 +153,10 @@ fn write(
         params![lat, lon, at, offset, id],
     )?;
     let Some(at) = at else { return Ok(()) };
-    // A message dated by its file moves to the capture time.
+    // A message dated by its file moves to the capture time, unless the user
+    // gave the file another (ADR-065).
     conn.execute(
-        "UPDATE messages SET created_at = ?1
+        "UPDATE messages SET created_at = COALESCE((SELECT set_at FROM media WHERE id = ?2), ?1)
          WHERE media_id = ?2
            AND (created_at = (SELECT mtime FROM media WHERE id = ?2)
                 OR conv_id IN (SELECT id FROM conversations WHERE kind = 'folder_watch'))",

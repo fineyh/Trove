@@ -121,6 +121,28 @@ export function formatUtcOffset(offset: number): string {
   return `UTC${sign}${Math.floor(abs / 60)}${m ? `:${String(m).padStart(2, "0")}` : ""}`;
 }
 
+/** 一个钟面时间，日期和时间输入框用的写法：YYYY-MM-DD / HH:MM。 */
+export interface Wall {
+  date: string;
+  time: string;
+}
+
+/** 本机时区在某一刻的偏移（分钟，东为正）。 */
+export function localOffset(at: number): number {
+  return -new Date(at).getTimezoneOffset();
+}
+
+export function toWall(at: number, offset: number): Wall {
+  const iso = takenWall(at, offset).toISOString();
+  return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
+}
+
+/** 钟面时间 → 时刻。`offset` 为 null 时按本机时区在那一天的规则。 */
+export function fromWall(w: Wall, offset: number | null): { at: number; offset: number } {
+  const off = offset ?? -new Date(`${w.date}T${w.time}`).getTimezoneOffset();
+  return { at: Date.parse(`${w.date}T${w.time}Z`) - off * 60_000, offset: off };
+}
+
 /** 照片的时间（排序、按月分组用）：有拍摄时间用拍摄时间，否则用消息时间。 */
 export function photoTime(m: { takenAt: number | null; createdAt: number }): number {
   return m.takenAt ?? m.createdAt;
