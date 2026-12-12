@@ -66,30 +66,46 @@ pub fn open_url(url: String) -> AppResult<()> {
         return Err(AppError::InvalidArg(format!("unsupported url scheme: {url}")));
     }
 
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        let mut c = Command::new("explorer");
-        c.arg(&url);
-        c
-    };
+    open_in_browser(&url).map_err(|e| AppError::InvalidArg(format!("open url failed: {e}")))
+}
 
-    #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut c = Command::new("open");
-        c.arg(&url);
-        c
-    };
+/// Not `explorer <url>`: for a URL with a query string (the prefilled issue
+/// form) it gives up and opens the Documents folder instead.
+#[cfg(target_os = "windows")]
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    #[cfg(target_os = "linux")]
-    let mut cmd = {
-        let mut c = Command::new("xdg-open");
-        c.arg(&url);
-        c
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open"), wide(url));
+    // SAFETY: both strings are NUL-terminated and outlive the call; the other
+    // pointers may be null.
+    let res = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
     };
+    // The "handle" is really a status code: above 32 means success.
+    if res as isize > 32 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
 
-    cmd.spawn()
-        .map_err(|e| AppError::InvalidArg(format!("open url failed: {e}")))?;
-    Ok(())
+#[cfg(target_os = "macos")]
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    Command::new("open").arg(url).spawn().map(|_| ())
+}
+
+#[cfg(target_os = "linux")]
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    Command::new("xdg-open").arg(url).spawn().map(|_| ())
 }
 
 fn media_path(lib: &str, media_id: i64) -> AppResult<PathBuf> {
@@ -130,4 +146,16 @@ pub fn media_path_for_copy(lib: String, media_id: i64) -> AppResult<String> {
     let p = db::with_lib(&lib, |c| super::messages::media_abs_path(c, media_id))?
         .ok_or_else(|| AppError::NotFound(format!("media #{media_id}")))?;
     Ok(p.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    /// Opens a real browser tab, so only on request:
+    /// `cargo test opens_url_with_query -- --ignored`
+    #[test]
+    #[ignore]
+    fn opens_url_with_query() {
+        let body = "%E5%8F%91%E7%94%9F%E4%BA%86%E4%BB%80%E4%B9%88%0A%0A1.%20test%0A---";
+        super::open_url(format!("https://github.com/fineyh/Trove/issues/new?body={body}")).unwrap();
+    }
 }
