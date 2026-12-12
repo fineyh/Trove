@@ -70,18 +70,24 @@ export function MessageMenu({ menu, onClose, inViewer, onDeleted, onFavoriteChan
       onClick: act(() => navigator.clipboard.writeText(message.caption ?? ""), "无法复制"),
     });
   }
+  // Groups: open, organize, the file itself, delete.
   if (message && media && lib) {
-    // Position, viewing history and the rest are in the info panel (ADR-062).
-    if (!inViewer) {
+    if (reachable && (isVideo || isImage)) {
       items.push({
-        label: "信息",
-        icon: <Info size={15} />,
-        onClick: () => {
-          onClose();
-          useSessionStore.getState().openInfo(message.id);
-        },
+        label: "在新窗口打开",
+        icon: <PictureInPicture2 size={15} />,
+        onClick: act(() => openPlayerWindow(message), "无法打开窗口"),
       });
     }
+    items.push(
+      {
+        label: "用默认应用打开",
+        icon: <ExternalLink size={15} />,
+        disabled: !reachable,
+        onClick: act(() => ipc.openMedia(lib, media.id), "无法打开"),
+      },
+      "separator",
+    );
     // A viewer has its own favorite button.
     if (!inViewer) {
       const on = !media.favorite;
@@ -94,27 +100,24 @@ export function MessageMenu({ menu, onClose, inViewer, onDeleted, onFavoriteChan
         }, on ? "无法收藏" : "无法取消收藏"),
       });
     }
-    if (reachable && (isVideo || isImage)) {
+    if (isImage || isVideo) {
       items.push({
-        label: "在新窗口打开",
-        icon: <PictureInPicture2 size={15} />,
-        onClick: act(() => openPlayerWindow(message), "无法打开窗口"),
+        label: "设为会话头像",
+        icon: <UserSquare2 size={15} />,
+        onClick: act(async () => {
+          await setAvatar(message.convId, `media:${media.id}`);
+          toast.success("已设为会话头像");
+        }, "无法设置头像"),
       });
     }
-    items.push("separator",
-      {
-        label: "用默认应用打开",
-        icon: <ExternalLink size={15} />,
-        disabled: !reachable,
-        onClick: act(() => ipc.openMedia(lib, media.id), "无法打开"),
-      },
+    items.push(
+      "separator",
       {
         label: "在资源管理器中显示",
         icon: <FolderSearch size={15} />,
         disabled: !reachable,
         onClick: act(() => ipc.revealMedia(lib, media.id), "无法打开文件夹"),
       },
-      "separator",
       {
         label: "复制文件路径",
         icon: <Copy size={15} />,
@@ -125,14 +128,15 @@ export function MessageMenu({ menu, onClose, inViewer, onDeleted, onFavoriteChan
         }, "无法复制"),
       },
     );
-    if (isImage || isVideo) {
+    // Position, viewing history and the rest are in the info panel (ADR-062).
+    if (!inViewer) {
       items.push({
-        label: "设为会话头像",
-        icon: <UserSquare2 size={15} />,
-        onClick: act(async () => {
-          await setAvatar(message.convId, `media:${media.id}`);
-          toast.success("已设为会话头像");
-        }, "无法设置头像"),
+        label: "信息",
+        icon: <Info size={15} />,
+        onClick: () => {
+          onClose();
+          useSessionStore.getState().openInfo(message.id);
+        },
       });
     }
   }
