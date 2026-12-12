@@ -90,8 +90,16 @@ fn poll_once() {
             });
         }
         events::emit_volumes_changed(&lib);
-        // Files on a disk that was away may never have been read.
+        // Files on a disk that was away may never have been read, and its
+        // synced folders may have changed. Off this thread: both read files.
         if !appeared.is_empty() {
+            let l = lib.clone();
+            if let Err(e) = std::thread::Builder::new()
+                .name(format!("trove-sync-{lib}"))
+                .spawn(move || crate::services::folder_sync::sync_library(&l))
+            {
+                log::error!("spawn folder sync: {e}");
+            }
             crate::services::meta_backfill::spawn(lib.clone());
             crate::services::audio::spawn(lib.clone());
         }

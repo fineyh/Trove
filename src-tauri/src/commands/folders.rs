@@ -1,5 +1,5 @@
 use crate::{db, events, services, AppError, AppResult};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -95,61 +95,4 @@ fn create_manual_from_folder_blocking(
     services::thumbs::wake(lib);
 
     Ok(BulkImportResult { conv_id, imported })
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RescanResult {
-    pub added: usize,
-}
-
-/// Manually re-scan a folder_watch conversation. Useful when the watcher
-/// missed events (it was offline, large directory dump, etc.). Off the UI
-/// thread for the same reason as the bulk import above.
-#[tauri::command]
-pub async fn rescan_folder(lib: String, conv_id: i64) -> AppResult<RescanResult> {
-    super::run_blocking(move || rescan_folder_blocking(&lib, conv_id)).await
-}
-
-fn rescan_folder_blocking(lib: &str, conv_id: i64) -> AppResult<RescanResult> {
-    let row: Option<(String, String, i64)> = db::with_lib(lib, |conn| {
-        conn.query_row(
-            "SELECT v.last_mount, c.source_relpath, c.source_volume_id
-             FROM conversations c JOIN volumes v ON v.id = c.source_volume_id
-             WHERE c.id = ?1 AND c.kind = 'folder_watch'",
-            params![conv_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(AppError::from)
-    })?;
-    let (mount, relpath, _vid) = row.ok_or_else(|| {
-        AppError::NotFound(format!("folder_watch conversation #{conv_id} not found"))
-    })?;
-    let root = services::volume_resolver::absolute_for(Path::new(&mount), &relpath);
-    if !root.is_dir() {
-        return Err(AppError::InvalidArg(format!(
-            "watched folder is not present: {}",
-            root.display()
-        )));
-    }
-
-    let job = services::jobs::ImportJob::begin()
-        .ok_or_else(|| AppError::InvalidArg(super::media::BUSY.into()))?;
-    let paths = services::folder_scanner::enumerate_media(&root);
-    let (added, _cancelled) =
-        super::media::ingest_batch(lib, conv_id, &paths, &job, false, true, |_, _| {});
-    services::thumbs::wake(lib);
-
-    if added > 0 {
-        let now = now_ms();
-        let _ = db::with_lib(lib, |conn| -> AppResult<()> {
-            conn.execute(
-                "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
-                params![now, conv_id],
-            )?;
-            Ok(())
-        });
-    }
-    Ok(RescanResult { added })
 }

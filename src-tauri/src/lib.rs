@@ -183,7 +183,6 @@ pub fn run() {
             commands::media::inspect_paths,
             commands::media::clipboard_files,
             commands::folders::create_manual_from_folder,
-            commands::folders::rescan_folder,
             commands::geo::list_geotagged_media,
             commands::repair::repair_media,
             commands::repair::list_broken_pointers,

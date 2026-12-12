@@ -7,7 +7,7 @@
 
 use crate::commands::media;
 use crate::events::{self, ConvChanged};
-use crate::services::{folder_scanner, hasher, relocate, volume_resolver};
+use crate::services::{folder_scanner, folder_sync, hasher, relocate, thumbs, volume_resolver};
 use crate::{db, AppResult};
 use notify::{
     event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
@@ -22,6 +22,14 @@ use std::time::{Duration, Instant};
 
 const DEBOUNCE_MS: u64 = 500;
 const IDLE_TICK: Duration = Duration::from_secs(60);
+/// A file being written sends events non-stop; don't let it hold back the
+/// others for longer than this.
+const MAX_WAIT: Duration = Duration::from_secs(5);
+/// How soon to look again at a file another program is still writing.
+const BUSY_RETRY: Duration = Duration::from_secs(3);
+/// Past this many events in one batch, compare the whole folder instead:
+/// Windows drops events when its buffer fills, without telling us.
+const BURST: usize = 100;
 /// Hard cap on hash comparisons during a single flush. Prevents pathological
 /// bulk renames from blocking the watcher thread for too long; any unmatched
 /// removes fall through to `mark_broken` and can be recovered via `repair_media`.
@@ -54,11 +62,10 @@ pub fn start(lib: &str, conv_id: i64, root: PathBuf) -> Result<(), String> {
         .watch(&root, RecursiveMode::Recursive)
         .map_err(|e| format!("watch {}: {e}", root.display()))?;
 
-    let root_clone = root.clone();
     let lib_owned = lib.to_string();
     std::thread::Builder::new()
         .name(format!("trove-watch-{conv_id}"))
-        .spawn(move || debounce_loop(lib_owned, conv_id, root_clone, rx))
+        .spawn(move || debounce_loop(lib_owned, conv_id, rx))
         .map_err(|e| format!("spawn watcher thread: {e}"))?;
 
     guard.insert(
@@ -90,14 +97,27 @@ struct Pending {
     creates: HashSet<PathBuf>,
     modifies: HashSet<PathBuf>,
     removes: HashSet<PathBuf>,
+    /// Still being written when last looked at; tried again later.
+    busy: HashSet<PathBuf>,
+    events: usize,
+    /// A directory came or went: its files get no events of their own.
+    resync: bool,
 }
 
-fn debounce_loop(lib: String, conv_id: i64, root: PathBuf, rx: Receiver<notify::Result<Event>>) {
+fn debounce_loop(lib: String, conv_id: i64, rx: Receiver<notify::Result<Event>>) {
     let debounce = Duration::from_millis(DEBOUNCE_MS);
     let mut pending = Pending::default();
     let mut deadline: Option<Instant> = None;
+    let mut batch_started: Option<Instant> = None;
 
     loop {
+        // Checked before receiving: a steady stream of events would never
+        // let the receive time out.
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            flush(&lib, conv_id, &mut pending);
+            batch_started = None;
+            deadline = (!pending.busy.is_empty()).then(|| Instant::now() + BUSY_RETRY);
+        }
         let timeout = match deadline {
             Some(d) => d.saturating_duration_since(Instant::now()),
             None => IDLE_TICK,
@@ -105,31 +125,32 @@ fn debounce_loop(lib: String, conv_id: i64, root: PathBuf, rx: Receiver<notify::
         match rx.recv_timeout(timeout) {
             Ok(Ok(ev)) => {
                 handle_event(ev, &mut pending);
-                deadline = Some(Instant::now() + debounce);
+                let now = Instant::now();
+                let latest = *batch_started.get_or_insert(now) + MAX_WAIT;
+                deadline = Some((now + debounce).min(latest));
             }
             Ok(Err(_e)) => { /* notify backend error, ignore and continue */ }
-            Err(RecvTimeoutError::Timeout) => {
-                if deadline.is_some() {
-                    flush(&lib, conv_id, &root, &mut pending);
-                    deadline = None;
-                }
-            }
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
 }
 
 fn handle_event(ev: Event, pending: &mut Pending) {
+    pending.events += 1;
     match ev.kind {
         EventKind::Create(_) => {
             for p in ev.paths {
                 if folder_scanner::is_media(&p) {
                     pending.removes.remove(&p);
                     pending.creates.insert(p);
+                } else if p.is_dir() {
+                    pending.resync = true;
                 }
             }
         }
-        EventKind::Modify(ModifyKind::Data(_)) => {
+        // Windows only says `Any`.
+        EventKind::Modify(ModifyKind::Any | ModifyKind::Data(_)) => {
             for p in ev.paths {
                 if folder_scanner::is_media(&p) {
                     pending.modifies.insert(p);
@@ -139,6 +160,11 @@ fn handle_event(ev: Event, pending: &mut Pending) {
         EventKind::Modify(ModifyKind::Name(_)) => {
             for p in ev.paths {
                 if !folder_scanner::is_media(&p) {
+                    if p.is_dir() {
+                        pending.resync = true;
+                    } else if !p.exists() {
+                        pending.removes.insert(p);
+                    }
                     continue;
                 }
                 if p.exists() {
@@ -161,10 +187,30 @@ fn handle_event(ev: Event, pending: &mut Pending) {
     }
 }
 
-fn flush(lib: &str, conv_id: i64, _root: &Path, pending: &mut Pending) {
+fn flush(lib: &str, conv_id: i64, pending: &mut Pending) {
     let mut added = 0usize;
     let mut broken = 0usize;
     let mut renamed = 0usize;
+    let mut updated = 0usize;
+    let retry: Vec<PathBuf> = pending.busy.drain().collect();
+    pending.creates.extend(retry);
+
+    // What went wasn't a file we'd hold: a directory, if rows lie under it.
+    // (Renaming a download into place also lands here, with no rows.)
+    let resync = pending.resync
+        || pending.events > BURST
+        || pending
+            .removes
+            .iter()
+            .any(|p| !folder_scanner::is_media(p) && holds_media(lib, p).unwrap_or(false));
+    pending.events = 0;
+    pending.resync = false;
+    if resync {
+        pending.creates.clear();
+        pending.removes.clear();
+        pending.busy.extend(folder_sync::sync_logged(lib, conv_id).busy);
+    }
+    pending.removes.retain(|p| folder_scanner::is_media(p));
 
     // Phase 1: detect rename pairs (remove ∩ create with matching size + blake3).
     // Each successful pair drains both sides out of the pending sets.
@@ -186,29 +232,26 @@ fn flush(lib: &str, conv_id: i64, _root: &Path, pending: &mut Pending) {
         }
     }
 
-    // Phase 2: process creates as regular ingests.
-    for p in pending.creates.drain() {
-        if !p.is_file() {
+    // Phase 2: creates and modifies are regular ingests: a new file adds a
+    // message, a known one is read again in place.
+    let written: HashSet<PathBuf> = pending.creates.drain().chain(pending.modifies.drain()).collect();
+    for p in written {
+        // An attribute change is a "modify" too; don't read a video for that.
+        if !p.is_file() || is_current(lib, conv_id, &p).unwrap_or(false) {
+            continue;
+        }
+        if folder_sync::being_written(&p) {
+            pending.busy.insert(p);
             continue;
         }
         match media::ingest_one(lib, conv_id, &p, false, true) {
             Ok(Some(_)) => added += 1,
-            Ok(None) => {}
+            Ok(None) => updated += 1,
             Err(e) => log::warn!("watcher ingest failed: {e}"),
         }
     }
 
-    // Phase 3: modifies re-ingest in place (idempotent for unchanged files).
-    for p in pending.modifies.drain() {
-        if !p.is_file() {
-            continue;
-        }
-        if let Err(e) = media::ingest_one(lib, conv_id, &p, false, true) {
-            log::warn!("watcher modify ingest failed: {e}");
-        }
-    }
-
-    // Phase 4: for each remaining removed path, first try to relocate it by
+    // Phase 3: for each remaining removed path, first try to relocate it by
     // hash within the conv root; only mark broken if relocation fails.
     let mut hashes_used = 0usize;
     for p in pending.removes.drain() {
@@ -228,15 +271,17 @@ fn flush(lib: &str, conv_id: i64, _root: &Path, pending: &mut Pending) {
         }
     }
 
-    if added > 0 || broken > 0 || renamed > 0 {
-        let now = chrono::Utc::now().timestamp_millis();
-        let _ = db::with_lib(lib, |conn| -> AppResult<()> {
-            conn.execute(
-                "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
-                params![now, conv_id],
-            )?;
-            Ok(())
-        });
+    if added > 0 || broken > 0 || renamed > 0 || updated > 0 {
+        if added > 0 || broken > 0 || renamed > 0 {
+            let now = chrono::Utc::now().timestamp_millis();
+            let _ = db::with_lib(lib, |conn| -> AppResult<()> {
+                conn.execute(
+                    "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
+                    params![now, conv_id],
+                )?;
+                Ok(())
+            });
+        }
         events::emit_conv_changed(ConvChanged {
             lib: lib.to_string(),
             conv_id,
@@ -244,7 +289,54 @@ fn flush(lib: &str, conv_id: i64, _root: &Path, pending: &mut Pending) {
             broken,
             renamed,
         });
+        if added > 0 || updated > 0 {
+            thumbs::wake(lib);
+        }
     }
+}
+
+/// (platform id, relpath) of a path that may no longer exist: resolved
+/// through its parent.
+fn locate(path: &Path) -> AppResult<(String, String)> {
+    let bad = |m: &str| crate::AppError::InvalidArg(m.into());
+    let parent = path.parent().ok_or_else(|| bad("no parent"))?;
+    let name = path.file_name().ok_or_else(|| bad("no file name"))?.to_string_lossy();
+    let at = volume_resolver::resolve(parent).map_err(crate::AppError::InvalidArg)?;
+    let relpath = if at.relpath.is_empty() { name.into_owned() } else { format!("{}/{name}", at.relpath) };
+    Ok((at.platform_id, relpath))
+}
+
+/// Whether this conversation already shows the file exactly as it is now.
+fn is_current(lib: &str, conv_id: i64, path: &Path) -> AppResult<bool> {
+    let meta = std::fs::metadata(path)?;
+    let (platform_id, relpath) = locate(path)?;
+    db::with_lib(lib, |c| {
+        Ok(c.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM messages m
+                JOIN media md ON md.id = m.media_id
+                JOIN volumes v ON v.id = md.volume_id
+                WHERE m.conv_id = ?1 AND v.platform_id = ?2 AND md.relpath = ?3
+                  AND md.state = 'live' AND md.size_bytes = ?4 AND md.mtime = ?5)",
+            params![conv_id, platform_id, relpath, meta.len() as i64, media::mtime_ms(&meta)],
+            |r| r.get(0),
+        )?)
+    })
+}
+
+/// Whether any file we hold was inside `dir`, now gone.
+fn holds_media(lib: &str, dir: &Path) -> AppResult<bool> {
+    let (platform_id, relpath) = locate(dir)?;
+    let prefix = format!("{relpath}/");
+    db::with_lib(lib, |c| {
+        Ok(c.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM media md JOIN volumes v ON v.id = md.volume_id
+                WHERE v.platform_id = ?1 AND substr(md.relpath, 1, length(?2)) = ?2)",
+            params![platform_id, prefix],
+            |r| r.get(0),
+        )?)
+    })
 }
 
 /// Look up a media row by absolute path. Returns (media_id, size_bytes,
@@ -400,14 +492,14 @@ fn try_relocate_removed(
 /// Resolve a folder_watch conversation's current source root to an absolute
 /// path. Returns `None` for manual conversations or when the source volume is
 /// not currently mounted.
-fn conv_root(lib: &str, conv_id: i64) -> AppResult<Option<PathBuf>> {
+pub(crate) fn conv_root(lib: &str, conv_id: i64) -> AppResult<Option<PathBuf>> {
     let row: Option<(String, String, String)> = db::with_lib(lib, |conn| {
         Ok(conn
             .query_row(
                 "SELECT c.kind, COALESCE(v.last_mount, ''), COALESCE(c.source_relpath, '')
                  FROM conversations c
                  LEFT JOIN volumes v ON v.id = c.source_volume_id
-                 WHERE c.id = ?1",
+                 WHERE c.id = ?1 AND v.online = 1",
                 params![conv_id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )

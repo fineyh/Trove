@@ -14,7 +14,7 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn mtime_ms(metadata: &std::fs::Metadata) -> i64 {
+pub(crate) fn mtime_ms(metadata: &std::fs::Metadata) -> i64 {
     metadata
         .modified()
         .ok()
@@ -69,8 +69,8 @@ const PROGRESS_EVERY: usize = 10;
 
 /// Ingest `paths` into `conv_id`, reporting progress and honouring cancel.
 ///
-/// Shared by all three import entry points (manual upload, bulk-from-folder,
-/// rescan) so they emit the same event stream and stop the same way. Returns
+/// Shared by both import entry points (manual upload, bulk-from-folder) so
+/// they emit the same event stream and stop the same way. Returns
 /// `(imported, cancelled)`; per-file errors are logged and skipped, exactly as
 /// before — one unreadable file must not abort a 10k-file scan.
 pub(crate) fn ingest_batch(

@@ -38,9 +38,11 @@ where
 }
 
 /// What happens once a library becomes readable: reconcile its media against
-/// the volumes mounted right now, resume its folder watchers, nudge the
-/// thumbnail worker, and read the metadata of files never read. Detached, because the scan stats every file and must not
-/// delay the moment the library appears (ADR-034). Single-flight per library.
+/// the volumes mounted right now, resume its folder watchers, take in what
+/// changed in synced folders while Trove was closed (ADR-064), nudge the
+/// thumbnail worker, and read the metadata of files never read. Detached,
+/// because the scan stats every file and must not delay the moment the
+/// library appears (ADR-034). Single-flight per library.
 pub(crate) fn spawn_library_tasks(lib: String) {
     use once_cell::sync::Lazy;
     use parking_lot::Mutex;
@@ -66,6 +68,8 @@ pub(crate) fn spawn_library_tasks(lib: String) {
             log::error!("boot watchers [{lib}]: {e}");
         }
         crate::services::thumbs::wake(&lib);
+        // After the watchers, so nothing falls between the two.
+        crate::services::folder_sync::sync_library(&lib);
         crate::services::meta_backfill::run(&lib);
     });
     if let Err(e) = spawned {

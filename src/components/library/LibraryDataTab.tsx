@@ -58,7 +58,8 @@ export function LibraryDataTab({ lib }: { lib: LibraryInfo }) {
   const rescan = async () => {
     setScanning(true);
     try {
-      await ipc.rescanVolumes(id);
+      const added = await ipc.rescanVolumes(id);
+      if (added > 0) toast.success(`已添加 ${added.toLocaleString()} 个文件`);
       await load();
       refreshScreen();
     } catch (e) {

@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod exif;
 pub mod file_watcher;
 pub mod folder_scanner;
+pub mod folder_sync;
 pub mod hasher;
 pub mod heic;
 pub mod jobs;

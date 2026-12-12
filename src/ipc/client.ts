@@ -326,10 +326,6 @@ export async function createManualFromFolder(
   });
 }
 
-export async function rescanFolder(lib: string, convId: number): Promise<{ added: number }> {
-  return invoke<{ added: number }>("rescan_folder", { lib, convId });
-}
-
 /** Ask the running import/scan to stop at the next file boundary. */
 export async function cancelImport(): Promise<void> {
   if (!isTauri()) return;
@@ -678,8 +674,10 @@ export async function listVolumes(lib: string): Promise<VolumePayload[]> {
   return invoke<VolumePayload[]>("list_volumes", { lib });
 }
 
-export async function rescanVolumes(lib: string): Promise<void> {
-  await invoke("rescan_volumes", { lib });
+/** Check known files against the disks and look for new ones in synced
+ *  folders. Returns how many were added. */
+export async function rescanVolumes(lib: string): Promise<number> {
+  return invoke<number>("rescan_volumes", { lib });
 }
 
 export async function forgetVolume(lib: string, id: number): Promise<void> {

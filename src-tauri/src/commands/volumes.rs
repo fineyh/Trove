@@ -60,13 +60,16 @@ fn list_volumes_blocking(lib: &str) -> AppResult<Vec<VolumePayload>> {
     })
 }
 
-/// Same full reconciliation the boot scan does, on demand from the storage
-/// pane. It emits `volumes:changed` itself, so the UI refreshes when it lands.
+/// Same full reconciliation opening the library does, on demand from the
+/// data tab: known files against the disks, then synced folders for new ones.
+/// Both emit their own events, so the UI refreshes as they land. Returns how
+/// many files were added.
 #[tauri::command]
-pub async fn rescan_volumes(lib: String) -> AppResult<()> {
+pub async fn rescan_volumes(lib: String) -> AppResult<usize> {
     super::run_blocking(move || {
         services::volume_monitor::scan_library(&lib);
-        Ok(())
+        super::conversations::boot_existing_watchers(&lib)?;
+        Ok(services::folder_sync::sync_library(&lib))
     })
     .await
 }

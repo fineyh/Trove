@@ -174,14 +174,15 @@ fn create_conversation_blocking(lib: &str, args: CreateConversationArgs) -> AppR
     })?;
 
     if let Some(root) = watch_root {
+        // Watch first, so a file landing during the scan isn't lost.
+        if let Err(e) = services::file_watcher::start(lib, conv_id, root.clone()) {
+            log::warn!("folder_watch start watcher: {e}");
+        }
         let paths = services::folder_scanner::enumerate_media(&root);
         for p in paths {
             if let Err(e) = super::media::ingest_one(lib, conv_id, &p, false, true) {
                 log::warn!("folder_watch initial scan: {e}");
             }
-        }
-        if let Err(e) = services::file_watcher::start(lib, conv_id, root) {
-            log::warn!("folder_watch start watcher: {e}");
         }
         services::thumbs::wake(lib);
     }

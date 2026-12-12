@@ -116,6 +116,15 @@ pub fn run_migrations_for_test(conn: &Connection) {
     migrations::run(conn).unwrap();
 }
 
+/// An in-memory library, reachable by id like a real one.
+#[cfg(test)]
+pub fn open_for_test(id: &str) {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    migrations::run(&conn).unwrap();
+    OPEN.write().insert(id.to_string(), Arc::new(Library { conn: Mutex::new(conn) }));
+}
+
 /// Drop the connection. In-flight queries finish first (they hold the Arc).
 pub fn close(id: &str) {
     if let Some(lib) = OPEN.write().remove(id) {
