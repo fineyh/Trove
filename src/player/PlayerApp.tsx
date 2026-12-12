@@ -8,6 +8,7 @@ import { previewStyle, useDisplayableImageUrl } from "../lib/useDisplayableImage
 import { useViewerTransform } from "../lib/useViewerTransform";
 import { useViewTracker } from "../lib/viewTracker";
 import { PLAYER_TITLEBAR_HEIGHT } from "./layout";
+import { dragWindowFromStage } from "./windowDrag";
 
 /** Don't let the popup exceed this fraction of the monitor's work area. */
 const MAX_SCREEN_FRACTION = 0.9;
@@ -111,6 +112,8 @@ export function PlayerApp() {
       <main
         ref={view.stageRef}
         className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden"
+        // Zoomed in, a drag pans the picture instead; the title bar still moves.
+        onPointerDown={view.zoomed ? undefined : dragWindowFromStage}
       >
         {KIND === "video" ? (
           <RotatableVideo

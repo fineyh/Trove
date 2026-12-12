@@ -58,7 +58,7 @@ const FALLBACK_DOUBLE_CLICK_SCALE = 2.5;
 /** Easing time constant: ~95% of the way in 3τ. */
 const TAU_MS = 55;
 /** A press that moves less than this is still a click (play / pause). */
-const DRAG_SLOP_PX = 4;
+export const DRAG_SLOP_PX = 4;
 
 const clamp = (n: number, lo: number, hi: number): number =>
   Math.min(hi, Math.max(lo, n));
