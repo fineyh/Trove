@@ -5,6 +5,7 @@ import {
   Minimize,
   Pause,
   Play,
+  Repeat,
   Rewind,
   Volume1,
   Volume2,
@@ -13,6 +14,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { cn } from "../../lib/cn";
+import { useVideoLoopStore } from "../../stores/videoLoop";
 import { useEscapeLayer } from "./Modal";
 
 interface RotatableVideoProps {
@@ -37,6 +39,8 @@ const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const SKIP_SECONDS = 10;
 /** Hide the bar + cursor after this much mouse idle while playing. */
 const IDLE_MS = 2500;
+/** A wait shorter than this shows no spinner. */
+const SPINNER_DELAY_MS = 200;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
@@ -68,9 +72,12 @@ const POPOVER =
  * bottom of the viewport so it stays upright regardless of frame rotation.
  *
  * The bar carries play/pause, ±10s skip, a scrubbable progress bar with
- * buffered range and hover time, current/total time, a playback-rate menu and a
- * hover-to-reveal volume slider. It auto-hides (with the cursor) after the
+ * buffered range and hover time, current/total time, a playback-rate menu, a
+ * loop toggle and a hover-to-reveal volume slider. It auto-hides (with the cursor) after the
  * mouse goes idle during playback.
+ *
+ * In a narrow player window (a small portrait clip) the skip buttons and the
+ * total time give way to the progress bar.
  *
  * The whole component sits in a `dark` scope: it is always drawn over black,
  * whatever the app theme, so the tokens resolve to their dark values here.
@@ -109,10 +116,15 @@ export function RotatableVideo(
   const [rate, setRate] = useState(1);
   const [rateOpen, setRateOpen] = useState(false);
   const [waiting, setWaiting] = useState(false);
+  const [slow, setSlow] = useState(false);
   const [seeking, setSeeking] = useState(false);
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
   const [chromeVisible, setChromeVisible] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
+  const loop = useVideoLoopStore((s) => s.on);
+  const loadLoop = useVideoLoopStore((s) => s.load);
+  const flipLoop = useVideoLoopStore((s) => s.toggle);
+  useEffect(loadLoop, [loadLoop]);
 
   // Latest values the idle timer needs without re-arming its listeners.
   const playingRef = useRef(false);
@@ -178,6 +190,14 @@ export function RotatableVideo(
     setRate(r);
     setRateOpen(false);
   }, []);
+
+  const toggleLoop = useCallback(() => {
+    const v = videoRef.current;
+    const turningOn = !useVideoLoopStore.getState().on;
+    flipLoop();
+    // Turned on after the clip ran out: start it over right away.
+    if (turningOn && v?.ended) void v.play().catch(() => {});
+  }, [flipLoop]);
 
   // Rate menu: Esc closes the menu (not the viewer behind it), and so does a
   // press anywhere else. A full-screen backdrop can't do the latter here: the
@@ -272,9 +292,13 @@ export function RotatableVideo(
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.isContentEditable)) {
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
         return;
       }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === "Space") {
         e.preventDefault();
         togglePlay();
@@ -282,11 +306,13 @@ export function RotatableVideo(
         toggleMute();
       } else if (e.key === "f" || e.key === "F") {
         toggleFullscreen();
+      } else if ((e.key === "l" || e.key === "L") && !e.repeat) {
+        toggleLoop();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePlay, toggleMute, toggleFullscreen]);
+  }, [togglePlay, toggleMute, toggleFullscreen, toggleLoop]);
 
   // --- Auto-hide bar + cursor while idle during playback ----------------------
 
@@ -324,6 +350,17 @@ export function RotatableVideo(
     };
   }, [chromeVisible, playing]);
 
+  // The spinner only for waits worth showing: every loop back to the start
+  // (and most seeks) reports a wait of a few milliseconds.
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setSlow(true), SPINNER_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [waiting]);
+
   const playedPct = duration > 0 ? (currentTime / duration) * 100 : 0;
   const bufferedPct = duration > 0 ? clamp01(bufferedEnd / duration) * 100 : 0;
   const VolumeIcon = muted || volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
@@ -360,6 +397,7 @@ export function RotatableVideo(
         ref={setVideo}
         src={src}
         autoPlay={autoPlay}
+        loop={loop}
         className="shrink-0 object-contain"
         style={videoStyle}
         onClick={togglePlay}
@@ -383,7 +421,7 @@ export function RotatableVideo(
         }}
       />
 
-      {waiting && (
+      {slow && (
         <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center">
           <Loader2 size={28} className="animate-spin text-app-fg/70" />
         </div>
@@ -421,7 +459,7 @@ export function RotatableVideo(
           <button
             type="button"
             onClick={() => skip(-SKIP_SECONDS)}
-            className={cn(BAR_BUTTON, "w-8")}
+            className={cn(BAR_BUTTON, "w-8 max-[559px]:hidden")}
             aria-label="后退 10 秒"
             data-tip="后退 10 秒"
             data-tip-side="top"
@@ -431,7 +469,7 @@ export function RotatableVideo(
           <button
             type="button"
             onClick={() => skip(SKIP_SECONDS)}
-            className={cn(BAR_BUTTON, "w-8")}
+            className={cn(BAR_BUTTON, "w-8 max-[559px]:hidden")}
             aria-label="快进 10 秒"
             data-tip="快进 10 秒"
             data-tip-side="top"
@@ -480,7 +518,7 @@ export function RotatableVideo(
             )}
           </div>
 
-          <span className="min-w-[2.5rem] shrink-0 pr-1 text-xs tabular-nums text-app-secondary">
+          <span className="min-w-[2.5rem] shrink-0 pr-1 text-xs tabular-nums text-app-secondary max-[399px]:hidden">
             {formatTime(duration)}
           </span>
 
@@ -518,6 +556,18 @@ export function RotatableVideo(
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={toggleLoop}
+            className={cn(BAR_BUTTON, "w-8", loop && "text-app-accent")}
+            aria-label="循环播放"
+            aria-pressed={loop}
+            data-tip={loop ? "取消循环  L" : "循环播放  L"}
+            data-tip-side="top"
+          >
+            <Repeat size={16} />
+          </button>
 
           <div className="group/vol relative shrink-0">
             <button

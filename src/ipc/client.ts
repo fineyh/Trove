@@ -634,6 +634,8 @@ export interface UiPrefs {
   updateLastCheck: number;
   /** The viewer's info panel was left open (ADR-062). */
   infoPanel: boolean;
+  /** Videos start over at the end (ADR-067). */
+  videoLoop: boolean;
 }
 
 export async function getUiPrefs(): Promise<UiPrefs> {
@@ -645,6 +647,7 @@ export async function getUiPrefs(): Promise<UiPrefs> {
     updateAuto: raw["update_auto"] !== "off",
     updateLastCheck: Number(raw["update_last_check"]) || 0,
     infoPanel: raw["info_panel"] === "on",
+    videoLoop: raw["video_loop"] === "on",
   };
 }
 
@@ -652,6 +655,7 @@ export function setUiPref(key: "theme", value: ThemePref): Promise<void>;
 export function setUiPref(key: "update_channel", value: UpdateChannel): Promise<void>;
 export function setUiPref(key: "update_auto", value: "on" | "off"): Promise<void>;
 export function setUiPref(key: "info_panel", value: "on" | "off"): Promise<void>;
+export function setUiPref(key: "video_loop", value: "on" | "off"): Promise<void>;
 export function setUiPref(key: string, value: string): Promise<void> {
   if (!isTauri()) return Promise.resolve();
   return invoke("set_ui_pref", { key, value });

@@ -60,6 +60,12 @@ function mediaFacts(v: HTMLMediaElement | null) {
   };
 }
 
+/** A looping video jumping back to its start (ADR-067). The element reports a
+ *  seek each time round; to the viewer it never stopped. */
+function loopingBack(v: HTMLMediaElement): boolean {
+  return v.loop && v.seeking && v.currentTime === 0 && v.played.length > 0;
+}
+
 /**
  * Record watching `messageId` while it is open. For a video or a recording
  * pass its element (nothing is tracked until it exists); a photo counts while
@@ -102,7 +108,8 @@ export function useViewTracker(
       if (kind === "image") return document.visibilityState === "visible" && inUse(now);
       if (kind === "video" && document.visibilityState !== "visible") return false;
       const v = video!;
-      return mine() && !v.paused && !v.ended && !v.seeking && v.readyState >= 3;
+      if (!mine() || v.paused || v.ended) return false;
+      return loopingBack(v) || (!v.seeking && v.readyState >= 3);
     };
 
     const watched = () => spans.reduce((sum, s) => sum + s.end - s.start, 0);

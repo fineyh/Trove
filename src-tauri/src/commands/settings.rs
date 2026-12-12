@@ -112,6 +112,8 @@ pub fn set_ui_pref(key: String, value: String) -> AppResult<()> {
         "update_auto" => matches!(value.as_str(), "on" | "off"),
         // The viewer's info panel, left open or closed (ADR-062).
         "info_panel" => matches!(value.as_str(), "on" | "off"),
+        // Videos start over at the end (ADR-067).
+        "video_loop" => matches!(value.as_str(), "on" | "off"),
         _ => false,
     };
     if !ok {

@@ -1,6 +1,6 @@
 // Entry for the media popup windows (`player.html`). Shares the viewer pieces
 // with the main window (RotatableVideo, useViewerTransform, tooltips, design
-// tokens) but none of its stores: the popup gets a ready `trove://` URL by
+// tokens) but no store except the loop switch: the popup gets a ready `trove://` URL by
 // query string and only talks to its own window.
 
 // Must stay first: fakes the Tauri runtime for browser previews (dev, ?mock only).
