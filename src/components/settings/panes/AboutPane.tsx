@@ -32,16 +32,19 @@ function envLine(env: AppEnvironment): string {
 /** Only version and system go into the report; nothing from the libraries. */
 function issueUrl(env: AppEnvironment | null): string {
   const body = [
-    "**发生了什么**",
+    // Issues are public. Shows while editing, not in the posted issue.
+    "<!-- 此页面公开可见，请勿上传私人内容，截图前请先遮挡。 -->",
+    "",
+    "### 问题描述",
     "",
     "",
-    "**怎样能重现**",
+    "### 重现步骤",
     "1. ",
     "",
-    "**期望的结果**",
+    "### 预期结果",
     "",
     "",
-    "---",
+    "### 环境",
     env ? envLine(env) : "",
   ].join("\n");
   return `${REPO}/issues/new?body=${encodeURIComponent(body)}`;
