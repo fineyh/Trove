@@ -4,7 +4,7 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-每个版本的中文条目会成为**软件内"检查更新"弹窗显示的说明**；英文镜像在
+每个版本的中文条目会显示在**软件内的更新提示和「更新日志」页**；英文镜像在
 [CHANGELOG.md](CHANGELOG.md)，会成为 **GitHub Release 页面的说明**。运行
 `npm run release x.y.z` 前，请在**两个文件**都加上对应的 `## [x.y.z]` 小节。
 

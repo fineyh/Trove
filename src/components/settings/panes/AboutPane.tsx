@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import * as ipc from "../../../ipc/client";
 import { isTauri } from "../../../hooks/useIsTauri";
+import { parseNotes } from "../../../lib/changelog";
 import { formatDayDivider, formatMessageTime } from "../../../lib/datetime";
 import { toast } from "../../../stores/toast";
-import { downloadPct, phaseText, RELEASES_URL, useUpdateStore } from "../../../stores/update";
+import { downloadPct, phaseText, useUpdateStore } from "../../../stores/update";
 import type { AppEnvironment } from "../../../types";
 import { Button } from "../../ui/Button";
 import { Notice } from "../../ui/Notice";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { Segmented } from "../../ui/Segmented";
 import { Switch } from "../../ui/Switch";
+import { ReleaseNotes } from "../ReleaseNotes";
 import { Group, Page, Row } from "../SettingsKit";
 import appIcon from "../../../../src-tauri/icons/128x128@2x.png";
 
@@ -50,34 +52,7 @@ function issueUrl(env: AppEnvironment | null): string {
   return `${REPO}/issues/new?body=${encodeURIComponent(body)}`;
 }
 
-/**
- * The notes are a CHANGELOG section: `### 新增` headings and `- ` bullets.
- * Render just those two; anything else is a plain line.
- */
-function ReleaseNotes({ text }: { text: string }) {
-  const plain = (s: string) => s.replace(/\*\*|`/g, "");
-  return (
-    <div className="selectable flex max-h-56 flex-col gap-0.5 overflow-y-auto rounded-lg bg-app-subtle px-3 py-2 text-xs leading-relaxed text-app-secondary">
-      {text.split(/\r?\n/).map((line, i) => {
-        const t = line.trim();
-        if (!t) return null;
-        const h = /^#{1,6}\s+(.*)$/.exec(t);
-        if (h) return <p key={i} className="mt-1 font-medium text-app-fg first:mt-0">{plain(h[1])}</p>;
-        const li = /^[-*]\s+(.*)$/.exec(t);
-        if (li)
-          return (
-            <p key={i} className="flex gap-1.5">
-              <span aria-hidden>·</span>
-              <span>{plain(li[1])}</span>
-            </p>
-          );
-        return <p key={i}>{plain(t)}</p>;
-      })}
-    </div>
-  );
-}
-
-export function AboutPane() {
+export function AboutPane({ onOpenChangelog }: { onOpenChangelog: () => void }) {
   const [env, setEnv] = useState<AppEnvironment | null>(null);
   const info = useUpdateStore((s) => s.info);
   const phase = useUpdateStore((s) => s.phase);
@@ -147,7 +122,11 @@ export function AboutPane() {
             phase.kind === "downloading" || available?.notes ? (
               <>
                 {phase.kind === "downloading" && <ProgressBar value={pct} />}
-                {available?.notes && <ReleaseNotes text={available.notes} />}
+                {available?.notes && (
+                  <div className="max-h-56 overflow-y-auto rounded-lg bg-app-subtle px-3 py-2.5">
+                    <ReleaseNotes sections={parseNotes(available.notes)} compact />
+                  </div>
+                )}
               </>
             ) : undefined
           }
@@ -187,7 +166,7 @@ export function AboutPane() {
       {error && <Notice tone="danger">{error}</Notice>}
 
       <Group title="帮助">
-        <Row label="更新日志" onClick={() => open(RELEASES_URL)} />
+        <Row label="更新日志" onClick={onOpenChangelog} />
         <Row label="反馈问题" onClick={() => open(issueUrl(env))} />
         <Row
           label="日志文件夹"

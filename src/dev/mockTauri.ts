@@ -369,8 +369,8 @@ function install() {
       const checkedAt = Date.now();
       uiPrefs.update_last_check = String(checkedAt);
       return {
-        available: true, currentVersion: "0.4.2", latestVersion: beta ? "0.5.0-beta.2" : "0.5.0", date: "2026-11-01",
-        notes: "### 新增\n- 新的界面，深浅两套主题\n- 正式版 / 预览版两个更新通道\n### 修复\n- 弹窗文字几乎看不见",
+        available: true, currentVersion: "0.6.0", latestVersion: beta ? "0.7.0-beta.1" : "0.7.0", date: "2026-12-12",
+        notes: "### 新增\n- **循环播放**：视频播放完后自动从头开始，开关位于控制条。\n- **调整时间**：在信息面板中修改照片和视频的时间。\n### 修复\n- 「反馈问题」打开文件夹而不是浏览器。",
         channel: beta ? "beta" : "stable", checkedAt,
       };
     },
@@ -390,7 +390,7 @@ function install() {
       }, 200);
       return new Promise(() => {});
     },
-    app_environment: () => ({ version: "0.4.2", channel: uiPrefs.update_channel ?? "stable", os: "Windows 10.0.26200", arch: "x86_64", webview: "131.0.2903.70" }),
+    app_environment: () => ({ version: "0.6.0", channel: uiPrefs.update_channel ?? "stable", os: "Windows 10.0.26200", arch: "x86_64", webview: "131.0.2903.70" }),
     list_geotagged_media: (a) => geo[a.lib] ?? [],
     thumbs_next: () => [],
     thumbs_remaining: () => 0,
