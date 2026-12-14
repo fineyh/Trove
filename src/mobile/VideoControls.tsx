@@ -46,6 +46,27 @@ function useVideo(v: HTMLVideoElement, fallbackMs: number): VideoState {
   return state;
 }
 
+const STILL_MS = 300;
+
+/** Should be playing, but the time stands still. An iPhone collects data
+ *  before it starts and says it is playing all the while. */
+function useStill(v: HTMLVideoElement, playing: boolean): boolean {
+  const [still, setStill] = useState(false);
+  useEffect(() => {
+    if (!playing) return;
+    let at = v.currentTime;
+    const timer = window.setInterval(() => {
+      setStill(v.currentTime === at);
+      at = v.currentTime;
+    }, STILL_MS);
+    return () => {
+      window.clearInterval(timer);
+      setStill(false);
+    };
+  }, [v, playing]);
+  return still;
+}
+
 /** iPhones only give the whole screen to the video itself. */
 type IosVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
 
@@ -78,6 +99,7 @@ interface Props {
 
 export function VideoControls({ video: v, durationMs, visible, caption, root, onHold }: Props) {
   const s = useVideo(v, durationMs ?? 0);
+  const still = useStill(v, s.playing);
   /** 0–1 while a finger is on the bar. */
   const [scrub, setScrub] = useState<number | null>(null);
   /** Gave up on the connection; playing starts over. */
@@ -151,7 +173,7 @@ export function VideoControls({ video: v, durationMs, visible, caption, root, on
     else v.pause();
   };
 
-  const busy = s.waiting && scrub === null && !dead;
+  const busy = (s.waiting || still) && scrub === null && !dead;
   const button = scrub === null && !busy && (visible || !s.playing);
   return (
     <>

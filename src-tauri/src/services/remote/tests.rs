@@ -430,7 +430,9 @@ async fn demo() {
             std::fs::read(dist.join(p)).ok().map(|b| (b, mime))
         }),
     ));
-    println!("http://localhost:{PORT}/#p={}", remote.auth.new_code());
+    // Another port while the app itself is running.
+    let port: u16 = std::env::var("TROVE_REMOTE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(PORT);
+    println!("http://localhost:{port}/#p={}", remote.auth.new_code());
     // Lock the spaces by creating this file, to see what the phone does.
     let lock = dir.join("lock");
     tokio::spawn(async move {
@@ -444,5 +446,5 @@ async fn demo() {
         }
     });
     let (_stop, stopped) = oneshot::channel();
-    serve(remote, TcpListener::bind(("127.0.0.1", PORT)).await.unwrap(), stopped).await.unwrap();
+    serve(remote, TcpListener::bind(("127.0.0.1", port)).await.unwrap(), stopped).await.unwrap();
 }

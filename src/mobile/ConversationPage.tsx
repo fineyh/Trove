@@ -6,7 +6,7 @@ import type { Conversation, Message } from "../types";
 import type { Space } from "./api";
 import { MediaGrid } from "./MediaGrid";
 import { MessageFeed } from "./MessageFeed";
-import { Header, IconBtn } from "./parts";
+import { Header, IconBtn, Quiet } from "./parts";
 import { back, open, replace } from "./route";
 import { useFeed, type Feed } from "./useFeed";
 import { Viewer } from "./Viewer";
@@ -92,7 +92,9 @@ export function ConversationPage({ space, conv, grid, wide, msg, tick, onError, 
       </Header>
       <div ref={layers} className="absolute inset-0">
         <div data-layer="chat" className={layer(!grid)}>
-          {chatSeen.current && <MessageFeed lib={space.id} feed={messages} onOpen={openMsg} />}
+          <Quiet.Provider value={index >= 0}>
+            {chatSeen.current && <MessageFeed lib={space.id} feed={messages} onOpen={openMsg} />}
+          </Quiet.Provider>
         </div>
         <div data-layer="grid" className={layer(grid)}>
           {gridSeen.current && <MediaGrid lib={space.id} feed={media} items={inGrid} onOpen={openMsg} />}

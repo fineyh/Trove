@@ -20,7 +20,7 @@ use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::AppHandle;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::sync::oneshot;
 
 const SWITCH: &str = "remote_access";
@@ -141,12 +141,26 @@ async fn start(app: &AppHandle) -> AppResult<()> {
 /// Switched off and on again quickly, the old socket may still be closing.
 async fn bind() -> std::io::Result<TcpListener> {
     for _ in 0..5 {
-        if let Ok(l) = TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT)).await {
+        if let Ok(l) = listen((Ipv4Addr::UNSPECIFIED, PORT).into()) {
             return Ok(l);
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
-    TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT)).await
+    listen((Ipv4Addr::UNSPECIFIED, PORT).into())
+}
+
+/// Windows keeps 64 KB on their way by default and doesn't raise that for
+/// sockets used like this. A phone on Wi-Fi answers slowly (tens of
+/// milliseconds), so it would get far less than the network can do.
+/// Connections inherit the size from the listener.
+pub(super) fn listen(at: std::net::SocketAddr) -> std::io::Result<TcpListener> {
+    const SEND_BUFFER: u32 = 1024 * 1024;
+    let socket = TcpSocket::new_v4()?;
+    if let Err(e) = socket.set_send_buffer_size(SEND_BUFFER) {
+        log::warn!("phone viewing: send buffer: {e}");
+    }
+    socket.bind(at)?;
+    socket.listen(128)
 }
 
 fn stop() {

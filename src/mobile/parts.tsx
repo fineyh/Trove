@@ -1,6 +1,6 @@
 // Pieces shared by the phone's pages.
 import { Folder, ImageIcon, ImageOff, Play, VideoIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { libraryColor } from "../lib/libraryColors";
 import { formatDuration, isImageMedia } from "../lib/media";
@@ -73,11 +73,16 @@ export function Avatar({ space, conv, size }: { space: api.Space; conv: Conversa
   );
 }
 
+/** Something on top needs the connection: a phone's browser opens six at a
+ *  time, and a slow network is shared by all of them. */
+export const Quiet = createContext(false);
+
 /** A picture or video as a tile filling its box. `sharp`: shown large, so a
  *  thumbnail alone would look soft. */
 export function Tile({ lib, media, sharp }: { lib: string; media: MediaPayload; sharp?: boolean }) {
   const [ready, setReady] = useState(false);
   const [sharpReady, setSharpReady] = useState(false);
+  const quiet = useContext(Quiet);
   const isImage = isImageMedia(media);
   const ok = media.status === "ok";
   const fill = "absolute inset-0 h-full w-full object-cover transition-opacity duration-slow";
@@ -102,7 +107,8 @@ export function Tile({ lib, media, sharp }: { lib: string; media: MediaPayload; 
       )}
       {sharp && ok && isImage && (
         <img
-          src={api.previewSrc(lib, media.id, true)}
+          // Without an address the browser drops what it was fetching.
+          src={quiet && !sharpReady ? undefined : api.previewSrc(lib, media.id, true)}
           alt=""
           loading="lazy"
           decoding="async"

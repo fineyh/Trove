@@ -241,7 +241,7 @@ function Connect({ onClose }: { onClose?: () => void }) {
         <div className="flex flex-col gap-1">
           <h2 className="text-base font-semibold">扫码连接</h2>
           <p className="text-sm text-app-secondary">
-            {address?.tailscale ? "设备需登录同一 Tailscale 网络" : "设备和电脑需在同一 Wi-Fi"}
+            {address?.tailscale ? "设备需登录同一 Tailscale 网络" : "设备与电脑需连接同一 Wi-Fi，推荐 5 GHz 频段"}
           </p>
         </div>
         {code && code.addresses.length > 1 && address && (
@@ -256,7 +256,7 @@ function Connect({ onClose }: { onClose?: () => void }) {
             {address.url}
           </span>
         )}
-        <p className="text-xs text-app-muted">打不开时，请在 Windows 防火墙中允许 Trove</p>
+        <p className="text-xs text-app-muted">无法连接时，请在 Windows 防火墙中允许 Trove</p>
       </div>
       {onClose && <IconButton label="收起" noTip size="sm" icon={<X size={14} />} onClick={onClose} className="absolute right-2.5 top-2.5" />}
     </section>

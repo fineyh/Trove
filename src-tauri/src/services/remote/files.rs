@@ -10,9 +10,43 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use std::io::SeekFrom;
 use std::path::Path;
+use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 const CHUNK: u64 = 256 * 1024;
+
+/// Leaves one line in the log when the phone has what it wanted or hangs up.
+/// A video that starts late is either too much for the network or asked for
+/// late, and only this tells which. No names. iPhones also ask for dozens of
+/// 64 KB pieces a second; those say nothing about the network.
+struct Sent {
+    what: String,
+    from: u64,
+    asked: u64,
+    len: u64,
+    bytes: u64,
+    since: Instant,
+}
+
+impl Drop for Sent {
+    fn drop(&mut self) {
+        const MB: f64 = 1_000_000.0;
+        const WORTH_A_LINE: u64 = 4_000_000;
+        if self.bytes < WORTH_A_LINE {
+            return;
+        }
+        let secs = self.since.elapsed().as_secs_f64();
+        log::info!(
+            "phone {}: from {:.1} of {:.1} MB, asked {:.1}, sent {:.1} MB in {secs:.2} s ({:.0} Mbit/s)",
+            self.what,
+            self.from as f64 / MB,
+            self.len as f64 / MB,
+            self.asked as f64 / MB,
+            self.bytes as f64 / MB,
+            self.bytes as f64 * 8.0 / MB / secs.max(0.001),
+        );
+    }
+}
 
 /// `allowed` is asked again before every chunk: locking a space or removing
 /// a phone cuts off a video that is already playing.
@@ -50,7 +84,17 @@ where
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
 
-    let stream = futures_util::stream::try_unfold((file, n, allowed), |(mut file, left, allowed)| async move {
+    let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
+    let sent = mime.starts_with("video/").then(|| Sent {
+        what: mime.clone(),
+        from: start,
+        asked: n,
+        len,
+        bytes: 0,
+        since: Instant::now(),
+    });
+
+    let stream = futures_util::stream::try_unfold((file, n, allowed, sent), |(mut file, left, allowed, mut sent)| async move {
         if left == 0 {
             return Ok(None);
         }
@@ -63,11 +107,13 @@ where
             return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
         buf.truncate(got);
-        Ok(Some((buf, (file, left - got as u64, allowed))))
+        if let Some(s) = sent.as_mut() {
+            s.bytes += got as u64;
+        }
+        Ok(Some((buf, (file, left - got as u64, allowed, sent))))
     });
 
     let mut res = Response::new(Body::from_stream(stream));
-    let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
