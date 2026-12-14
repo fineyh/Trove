@@ -57,7 +57,7 @@ export function MessageFeed({ lib, feed, onOpen }: Props) {
           style={{ maxWidth: COLUMN_MAX, paddingLeft: SIDE, paddingRight: SIDE }}
         >
           {items !== null && more && <Older failed={failed} onSeen={loadOlder} tick={items} />}
-          {items?.length === 0 && <p className="pt-[30vh] text-center text-app-muted">还没有内容</p>}
+          {items?.length === 0 && <p className="pt-[30vh] text-center text-app-muted">没有内容</p>}
           {width > 0 &&
             days.map((d) => (
               <section key={d.key}>

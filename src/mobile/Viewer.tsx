@@ -375,7 +375,7 @@ function Video(p: InnerProps) {
         if (wanted) void v.play().catch(() => {});
         return;
       }
-      setError(VIDEO_ERRORS[code] ?? `播放失败（${code}）`);
+      setError(VIDEO_ERRORS[code] ?? `无法播放（${code}）`);
     };
     v.className = FILL;
     holder.current!.append(v);

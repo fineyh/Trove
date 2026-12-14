@@ -6,6 +6,7 @@
 //! switched on in the settings (`service`).
 
 pub mod auth;
+mod awake;
 pub mod files;
 pub mod net;
 mod routes;
@@ -15,6 +16,7 @@ mod tests;
 
 use crate::db;
 use auth::Auth;
+use awake::Awake;
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
 use std::collections::HashSet;
@@ -44,6 +46,7 @@ type Asset = Box<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
 /// One run of the server, from switching it on to switching it off.
 pub struct Remote {
     pub auth: Arc<Auth>,
+    awake: Arc<Awake>,
     on: AtomicBool,
     /// The spaces the user opened to phones, locked or not.
     opened: Opened,
@@ -60,6 +63,7 @@ impl Remote {
     pub fn new(auth: Arc<Auth>, opened: Opened, app_unlocked: fn() -> bool, asset: Asset) -> Self {
         Self {
             auth,
+            awake: Awake::new(),
             on: AtomicBool::new(true),
             opened,
             app_unlocked,
@@ -72,10 +76,21 @@ impl Remote {
     /// For good: every answer stops here, also those already on their way.
     pub fn turn_off(&self) {
         self.on.store(false, Ordering::SeqCst);
+        self.awake.stop();
     }
 
     pub fn is_on(&self) -> bool {
         self.on.load(Ordering::SeqCst)
+    }
+
+    /// Is this a paired phone? Being asked for something also keeps the
+    /// computer from falling asleep.
+    pub fn admit(&self, token: &str) -> bool {
+        let known = self.is_on() && self.auth.check(token);
+        if known {
+            self.awake.used();
+        }
+        known
     }
 
     /// Opened to phones and unlocked right now.

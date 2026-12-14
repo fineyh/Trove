@@ -19,7 +19,7 @@
 
 Trove organizes your local photos and videos in a **chat-like interface** inspired by Telegram and WeChat. Instead of traditional folder trees or grid galleries, every media group is a "conversation" — you scroll through images and videos the same way you scroll through messages.
 
-**Your files never leave your machine.** Trove only stores metadata; media stays exactly where it is on disk.
+**Your files stay on your machine.** Trove only stores metadata; media stays exactly where it is on disk.
 
 ## Features
 
@@ -62,6 +62,13 @@ Trove organizes your local photos and videos in a **chat-like interface** inspir
 - Click a cluster to browse all media from that spot
 - Supports GPS data from JPEG, HEIC, MOV, and MP4 files
 
+### Mobile access
+
+- Browse conversations, photos, videos, and recordings from the browser of a phone or tablet, with no app to install
+- Scan a QR code to add a device, and remove it at any time
+- Off by default; only the spaces you choose can be seen, and nothing can be changed from the phone
+- Works while Trove is running and both devices are on the same Wi-Fi. Use it on networks you trust, and prefer 5 GHz for 4K videos
+
 ### Full-text search
 
 - Instant search across conversation names and media captions
@@ -88,6 +95,7 @@ Trove organizes your local photos and videos in a **chat-like interface** inspir
 | Database | SQLite (via rusqlite) |
 | File hashing | BLAKE3 |
 | Filesystem | notify v6 (cross-platform file watcher) |
+| Mobile access | axum (read-only HTTP server) |
 | Maps | Leaflet + leaflet.markercluster |
 
 ## Getting Started
@@ -127,6 +135,7 @@ Trove/
 │   ├── ipc/                #   Typed Tauri command wrappers
 │   ├── hooks/              #   React hooks
 │   ├── player/             #   Standalone video player window
+│   ├── mobile/             #   Page shown on phones and tablets
 │   └── lib/                #   Utilities
 ├── src-tauri/              # Rust backend
 │   └── src/

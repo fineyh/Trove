@@ -343,6 +343,7 @@ async fn only_media_files_are_served() {
     let (status, head, _) = f.get(&m(4), &t).await;
     assert_eq!(status, 200);
     assert!(head.contains("sandbox") && head.contains("nosniff"), "SVG must not run scripts");
+    assert!(head.contains("cross-origin-resource-policy: same-origin"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

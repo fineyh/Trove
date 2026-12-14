@@ -74,6 +74,8 @@ async fn envelope(State(r): App, req: Request, next: Next) -> Response {
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    // Other websites may not even embed a picture from here.
+    h.insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
     // Only the page itself sets its own: nothing else runs scripts, not even
     // an SVG from the library opened on its own.
     h.entry(header::CONTENT_SECURITY_POLICY)
@@ -106,7 +108,7 @@ async fn unlocked_only(State(r): App, req: Request, next: Next) -> Response {
 }
 
 async fn paired_only(State(r): App, req: Request, next: Next) -> Response {
-    if !token(req.headers()).is_some_and(|t| r.auth.check(t)) {
+    if !token(req.headers()).is_some_and(|t| r.admit(t)) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     if r.auth.needs_save() {
@@ -325,7 +327,7 @@ async fn media_file(r: &Arc<Remote>, lib: String, id: i64) -> Result<PathBuf, St
 
 async fn serve_original(r: Arc<Remote>, lib: String, path: PathBuf, headers: HeaderMap) -> Response {
     let who = token(&headers).unwrap_or_default().to_string();
-    files::serve(&path, &headers, move || (r.app_unlocked)() && r.may_see(&lib) && r.auth.check(&who)).await
+    files::serve(&path, &headers, move || (r.app_unlocked)() && r.may_see(&lib) && r.admit(&who)).await
 }
 
 async fn original(

@@ -31,11 +31,11 @@ interface Shown {
 }
 
 const CLOSED: Record<Closed, { icon: LucideIcon; text: string; hint: string }> = {
-  offline: { icon: WifiOff, text: "无法连接电脑", hint: "确认 Trove 正在运行，且与此设备在同一 Wi-Fi" },
+  offline: { icon: WifiOff, text: "无法连接电脑", hint: "请确认 Trove 正在运行，且此设备与电脑连接同一 Wi-Fi" },
   locked: { icon: Lock, text: "电脑上的 Trove 已锁定", hint: "在电脑上解锁后重试" },
-  unpaired: { icon: QrCode, text: "此设备尚未连接", hint: "在电脑上打开 设置 → 移动端访问，用相机扫描二维码" },
-  expired: { icon: QrCode, text: "二维码已过期", hint: "在电脑上生成新的二维码，再扫描一次" },
-  empty: { icon: MonitorOff, text: "没有可查看的空间", hint: "空间未开放，或在电脑上处于锁定状态" },
+  unpaired: { icon: QrCode, text: "此设备尚未添加", hint: "在电脑上打开 设置 → 移动端访问，用相机扫描二维码" },
+  expired: { icon: QrCode, text: "二维码已过期", hint: "请在电脑上重新显示二维码并扫描" },
+  empty: { icon: MonitorOff, text: "没有可访问的空间", hint: "空间未开放，或已在电脑上锁定" },
 };
 
 function closedBy(e: unknown): Closed {
