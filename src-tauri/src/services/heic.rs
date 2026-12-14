@@ -8,6 +8,9 @@
 //!
 //! Without the extensions (or off Windows) this returns an error and the
 //! front end falls back to its WASM decoder.
+//!
+//! The same route also makes the JPEG previews phones get (ADR-069), for
+//! every format WIC can read, not just HEIC.
 
 use std::path::Path;
 
@@ -27,6 +30,20 @@ pub fn decode_bmp(path: &Path, max_edge: Option<u32>) -> Result<Decoded, String>
 #[cfg(not(windows))]
 pub fn decode_bmp(_path: &Path, _max_edge: Option<u32>) -> Result<Decoded, String> {
     Err("no system HEIC decoder".into())
+}
+
+/// Any picture WIC can read, upright and at most `max_edge` long, as a JPEG
+/// (ADR-069). Keeps the original's colour profile; carries no other metadata,
+/// so a photo's location doesn't travel with it.
+#[cfg(windows)]
+pub fn encode_jpeg(path: &Path, max_edge: u32, quality: f32) -> Result<Vec<u8>, String> {
+    imp::encode_jpeg(path, max_edge, quality).map_err(|e| e.message())
+}
+
+#[cfg(not(windows))]
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+pub fn encode_jpeg(_path: &Path, _max_edge: u32, _quality: f32) -> Result<Vec<u8>, String> {
+    Err("no system JPEG encoder".into())
 }
 
 /// Size after fitting `w`×`h` inside `max` on the long edge (never upscales).
@@ -65,12 +82,14 @@ mod imp {
     use super::{bmp_header, fit, stride, Decoded};
     use std::cell::RefCell;
     use std::path::Path;
-    use windows::core::{Interface, Result, HSTRING, PCWSTR};
-    use windows::Win32::Foundation::GENERIC_READ;
+    use windows::core::{Interface, Result, HSTRING, PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{GENERIC_READ, HGLOBAL};
     use windows::Win32::Graphics::Imaging::*;
-    use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
-    use windows::Win32::System::Variant::VT_UI2;
+    use windows::Win32::System::Com::StructuredStorage::{
+        CreateStreamOnHGlobal, IPropertyBag2, PropVariantClear, PROPBAG2, PROPVARIANT,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, STREAM_SEEK_END, STREAM_SEEK_SET};
+    use windows::Win32::System::Variant::{VARIANT, VT_UI2};
 
     thread_local! {
         static FACTORY: RefCell<Option<IWICImagingFactory>> = const { RefCell::new(None) };
@@ -131,8 +150,17 @@ mod imp {
         }
     }
 
-    pub fn decode_bmp(path: &Path, max_edge: Option<u32>) -> Result<Decoded> {
-        let f = factory()?;
+    /// A file opened through WIC: upright, shrunk and converted to 24-bit BGR,
+    /// but nothing decoded until someone asks for the pixels.
+    struct Source {
+        pixels: IWICFormatConverter,
+        frame: IWICBitmapFrameDecode,
+        /// The original's upright size.
+        width: u32,
+        height: u32,
+    }
+
+    fn open(f: &IWICImagingFactory, path: &Path, max_edge: Option<u32>) -> Result<Source> {
         let wpath = HSTRING::from(path.as_os_str());
         unsafe {
             let dec = f.CreateDecoderFromFilename(
@@ -157,6 +185,10 @@ mod imp {
                 }
             }
             if o != 1 {
+                // Turning reads the source in columns. A JPEG straight from
+                // the decoder starts over for each of them (32 s for 12 MP),
+                // so hold the shrunk picture in memory first.
+                src = f.CreateBitmapFromSource(&src, WICBitmapCacheOnLoad)?.cast()?;
                 let r = f.CreateBitmapFlipRotator()?;
                 r.Initialize(&src, transform(o))?;
                 src = r.cast()?;
@@ -170,16 +202,89 @@ mod imp {
                 0.0,
                 WICBitmapPaletteTypeCustom,
             )?;
+            // A quarter turn swaps the sides.
+            let (width, height) = if o >= 5 { (oh, ow) } else { (ow, oh) };
+            Ok(Source { pixels: conv, frame, width, height })
+        }
+    }
+
+    pub fn decode_bmp(path: &Path, max_edge: Option<u32>) -> Result<Decoded> {
+        let f = factory()?;
+        let src = open(&f, path, max_edge)?;
+        unsafe {
             let (mut w, mut h) = (0, 0);
-            conv.GetSize(&mut w, &mut h)?;
+            src.pixels.GetSize(&mut w, &mut h)?;
             let st = stride(w);
             let data_len = st as usize * h as usize;
             let mut out = vec![0u8; 54 + data_len];
             out[..54].copy_from_slice(&bmp_header(w, h, data_len));
-            conv.CopyPixels(std::ptr::null(), st, &mut out[54..])?;
-            // A quarter turn swaps the sides.
-            let (width, height) = if o >= 5 { (oh, ow) } else { (ow, oh) };
-            Ok(Decoded { bmp: out, width, height })
+            src.pixels.CopyPixels(std::ptr::null(), st, &mut out[54..])?;
+            Ok(Decoded { bmp: out, width: src.width, height: src.height })
+        }
+    }
+
+    /// The picture's embedded colour profiles (iPhone photos are Display P3;
+    /// without it they come out washed out). Empty when it has none.
+    fn color_contexts(
+        f: &IWICImagingFactory,
+        frame: &IWICBitmapFrameDecode,
+    ) -> Result<Vec<Option<IWICColorContext>>> {
+        unsafe {
+            let mut n = 0u32;
+            frame.GetColorContexts(&mut [], &mut n)?;
+            let mut list = Vec::with_capacity(n as usize);
+            for _ in 0..n {
+                list.push(Some(f.CreateColorContext()?));
+            }
+            if n > 0 {
+                frame.GetColorContexts(&mut list, &mut n)?;
+            }
+            Ok(list)
+        }
+    }
+
+    pub fn encode_jpeg(path: &Path, max_edge: u32, quality: f32) -> Result<Vec<u8>> {
+        let f = factory()?;
+        let src = open(&f, path, Some(max_edge))?;
+        unsafe {
+            let (mut w, mut h) = (0, 0);
+            src.pixels.GetSize(&mut w, &mut h)?;
+
+            let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
+            let enc = f.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
+            enc.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            let mut frame: Option<IWICBitmapFrameEncode> = None;
+            let mut props: Option<IPropertyBag2> = None;
+            enc.CreateNewFrame(&mut frame, &mut props)?;
+            let frame = frame.ok_or_else(windows::core::Error::empty)?;
+            if let Some(props) = &props {
+                let mut name = HSTRING::from("ImageQuality").to_vec();
+                name.push(0);
+                let opt = PROPBAG2 { pstrName: PWSTR(name.as_mut_ptr()), ..Default::default() };
+                props.Write(1, &opt, &VARIANT::from(quality))?;
+            }
+            frame.Initialize(props.as_ref())?;
+            frame.SetSize(w, h)?;
+            let mut fmt = GUID_WICPixelFormat24bppBGR;
+            frame.SetPixelFormat(&mut fmt)?;
+            // A profile we can't carry over costs some colour, not the picture.
+            if let Ok(ctx) = color_contexts(&f, &src.frame) {
+                if !ctx.is_empty() {
+                    let _ = frame.SetColorContexts(&ctx);
+                }
+            }
+            frame.WriteSource(&src.pixels, std::ptr::null())?;
+            frame.Commit()?;
+            enc.Commit()?;
+
+            let mut len = 0u64;
+            stream.Seek(0, STREAM_SEEK_END, Some(&mut len))?;
+            stream.Seek(0, STREAM_SEEK_SET, None)?;
+            let mut out = vec![0u8; len as usize];
+            let mut read = 0u32;
+            stream.Read(out.as_mut_ptr().cast(), out.len() as u32, Some(&mut read)).ok()?;
+            out.truncate(read as usize);
+            Ok(out)
         }
     }
 }
@@ -204,6 +309,69 @@ mod tests {
         assert_eq!(i32::from_le_bytes(h[22..26].try_into().unwrap()), -2);
         assert_eq!(u16::from_le_bytes(h[28..30].try_into().unwrap()), 24);
         assert_eq!(u32::from_le_bytes(h[2..6].try_into().unwrap()), 54 + 24);
+    }
+
+    /// `TROVE_JPEG_DIR`: time the preview of every picture in a folder.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn jpeg_samples() {
+        let Ok(dir) = std::env::var("TROVE_JPEG_DIR") else { return };
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let t = std::time::Instant::now();
+            let r = encode_jpeg(&e.path(), 2560, 0.85).map(|j| j.len());
+            println!("{:?} {r:?} in {:?}", e.file_name(), t.elapsed());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_picture_becomes_a_small_jpeg() {
+        let (w, h) = (3000u32, 1500u32);
+        let data = vec![0x80u8; (stride(w) * h) as usize];
+        let mut bmp = bmp_header(w, h, data.len()).to_vec();
+        bmp.extend_from_slice(&data);
+        let p = std::env::temp_dir().join(format!("trove-jpeg-{}.bmp", std::process::id()));
+        std::fs::write(&p, bmp).unwrap();
+        let jpeg = encode_jpeg(&p, 1000, 0.85);
+        let size = decode_size(&p, jpeg.as_deref().unwrap());
+        let _ = std::fs::remove_file(&p);
+        assert!(jpeg.unwrap().starts_with(&[0xff, 0xd8, 0xff]));
+        assert_eq!(size, (1000, 500));
+        assert!(encode_jpeg(Path::new("no-such-file.jpg"), 1000, 0.85).is_err());
+    }
+
+    /// How phones store an upright photo: sideways, with a note to turn it.
+    #[cfg(windows)]
+    #[test]
+    fn a_sideways_jpeg_is_turned_quickly() {
+        let (w, h) = (4000u32, 3000u32);
+        let data = vec![0x80u8; (stride(w) * h) as usize];
+        let mut bmp = bmp_header(w, h, data.len()).to_vec();
+        bmp.extend_from_slice(&data);
+        let p = std::env::temp_dir().join(format!("trove-turn-{}.bmp", std::process::id()));
+        std::fs::write(&p, bmp).unwrap();
+        let plain = encode_jpeg(&p, w, 0.85).unwrap();
+        // EXIF with one tag: orientation (0x0112) = 6.
+        let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        std::fs::write(&p, [&plain[..2], exif, &plain[2..]].concat()).unwrap();
+        let t = std::time::Instant::now();
+        let turned = encode_jpeg(&p, 2000, 0.85);
+        let took = t.elapsed();
+        let size = decode_size(&p, turned.as_deref().unwrap());
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(size, (1500, 2000));
+        assert!(took.as_secs() < 5, "{took:?}");
+    }
+
+    /// Size of an encoded picture, read back through the decoder.
+    #[cfg(windows)]
+    fn decode_size(near: &Path, bytes: &[u8]) -> (u32, u32) {
+        let p = near.with_extension("jpg");
+        std::fs::write(&p, bytes).unwrap();
+        let d = decode_bmp(&p, None).unwrap();
+        let _ = std::fs::remove_file(&p);
+        (d.width, d.height)
     }
 
     /// Point `TROVE_HEIC_SAMPLE` at a real HEIC to time the system decoder:

@@ -14,7 +14,8 @@ const ALLOWED_KEYS: &[&str] = &[
 #[tauri::command]
 pub fn get_all_settings() -> AppResult<HashMap<String, String>> {
     db::with_main(|conn| {
-        let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+        // remote_*: who may look from a phone, not a preference (ADR-069).
+        let mut stmt = conn.prepare("SELECT key, value FROM settings WHERE key NOT LIKE 'remote%'")?;
         let rows = stmt
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<HashMap<_, _>>>()?;

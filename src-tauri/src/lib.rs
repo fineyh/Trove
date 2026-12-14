@@ -99,6 +99,7 @@ pub fn run() {
                     if unlocked {
                         commands::spawn_all_library_tasks();
                     }
+                    services::remote::service::start_if_enabled(app.handle());
                 }
                 Err(f) => {
                     log::error!("boot failed ({:?}): {}", f.kind, f.detail);
@@ -185,6 +186,12 @@ pub fn run() {
             commands::media::clipboard_files,
             commands::folders::create_manual_from_folder,
             commands::geo::list_geotagged_media,
+            commands::remote::remote_status,
+            commands::remote::remote_set_enabled,
+            commands::remote::remote_set_space,
+            commands::remote::remote_pair_code,
+            commands::remote::remote_clear_code,
+            commands::remote::remote_remove_device,
             commands::repair::repair_media,
             commands::repair::list_broken_pointers,
             commands::search::search,

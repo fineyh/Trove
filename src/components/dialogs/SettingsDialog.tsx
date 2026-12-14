@@ -10,6 +10,7 @@ import { SettingsNav } from "../settings/SettingsNav";
 import { DEFAULT_SECTION, isSection, type SettingsSection } from "../settings/types";
 import { GeneralPane } from "../settings/panes/GeneralPane";
 import { SecurityPane } from "../settings/panes/SecurityPane";
+import { RemotePane } from "../settings/panes/RemotePane";
 import { BackupPane } from "../settings/panes/BackupPane";
 import { AboutPane } from "../settings/panes/AboutPane";
 
@@ -96,6 +97,8 @@ function PaneSwitch({ section, onOpenChangelog }: { section: SettingsSection; on
       return <GeneralPane />;
     case "security":
       return <SecurityPane />;
+    case "remote":
+      return <RemotePane />;
     case "backup":
       return <BackupPane />;
     case "about":

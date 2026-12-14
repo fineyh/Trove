@@ -313,6 +313,31 @@ export interface LibraryInfo {
   keyfilePath: string | null;
 }
 
+/** Looking from a phone (ADR-069). */
+export interface RemoteStatus {
+  /** Switched on; `problem` says why it isn't running then. */
+  enabled: boolean;
+  running: boolean;
+  problem: string | null;
+  /** Ids of the spaces opened to phones. */
+  spaces: string[];
+  devices: { id: string; name: string; lastSeen: number }[];
+}
+
+export interface PairAddress {
+  url: string;
+  tailscale: boolean;
+  /** Modules per side, and the modules row by row: "1" is dark. */
+  size: number;
+  cells: string;
+}
+
+export interface PairCode {
+  expiresInMs: number;
+  /** The likeliest first; empty without a network. */
+  addresses: PairAddress[];
+}
+
 export interface CreatedLibrary {
   id: string;
   recoveryCode: string | null;

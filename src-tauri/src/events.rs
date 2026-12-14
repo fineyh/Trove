@@ -51,6 +51,13 @@ pub fn emit_security_changed() {
     }
 }
 
+/// A phone was added (ADR-069): the settings page lists it and shows a new code.
+pub fn emit_remote_changed() {
+    if let Some(h) = APP_HANDLE.get() {
+        let _ = h.emit("remote:changed", ());
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Played {

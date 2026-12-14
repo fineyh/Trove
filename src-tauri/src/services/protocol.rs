@@ -189,7 +189,7 @@ fn avatar(lib: &str, conv_id: i64, req: &Request<Vec<u8>>) -> Resp {
     serve_file(&PathBuf::from(kind), req)
 }
 
-fn parse_range(h: &str, len: u64) -> Option<(u64, u64)> {
+pub(crate) fn parse_range(h: &str, len: u64) -> Option<(u64, u64)> {
     // An empty file has no byte to point at: every range is unsatisfiable.
     if len == 0 {
         return None;

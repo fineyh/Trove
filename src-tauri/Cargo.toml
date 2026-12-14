@@ -44,7 +44,7 @@ kamadak-exif = "0.6"
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "alac", "isomp4", "flac", "wav", "pcm", "adpcm", "ogg", "vorbis", "aiff"] }
 
 # Phase 6 — Google PKCE login
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "fs"] }
 oauth2 = { version = "5", default-features = false, features = ["reqwest", "rustls-tls"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 url = "2"
@@ -55,6 +55,11 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # Phase 6 — auto-updater
 tauri-plugin-updater = "2"
+
+# Phone viewing (ADR-069): a small read-only HTTP server, and the pairing QR
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+futures-util = { version = "0.3", default-features = false }
+qrcode = { version = "0.14", default-features = false }
 
 # 6.1 — log file (ADR-048)
 tauri-plugin-log = "2"
@@ -67,6 +72,9 @@ tauri-plugin-single-instance = "2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_Debug",

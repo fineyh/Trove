@@ -20,6 +20,8 @@ import type {
   LibraryInfo,
   MediaDetails,
   Message,
+  PairCode,
+  RemoteStatus,
   RepairOutcome,
   RepairScope,
   SearchHit,
@@ -758,4 +760,36 @@ export async function installUpdate(onEvent: (e: DownloadEvent) => void): Promis
 export async function appEnvironment(): Promise<AppEnvironment | null> {
   if (!isTauri()) return null;
   return invoke<AppEnvironment>("app_environment");
+}
+
+// ─── Phone viewing (ADR-069) ────────────────────────────────────────────────
+
+export async function remoteStatus(): Promise<RemoteStatus> {
+  return invoke<RemoteStatus>("remote_status");
+}
+
+export async function remoteSetEnabled(enabled: boolean): Promise<void> {
+  await invoke("remote_set_enabled", { enabled });
+}
+
+export async function remoteSetSpace(id: string, open: boolean): Promise<void> {
+  await invoke("remote_set_space", { id, open });
+}
+
+/** Makes a new code; the one before stops working. */
+export async function remotePairCode(): Promise<PairCode> {
+  return invoke<PairCode>("remote_pair_code");
+}
+
+export async function remoteClearCode(): Promise<void> {
+  await invoke("remote_clear_code");
+}
+
+export async function remoteRemoveDevice(id: string): Promise<void> {
+  await invoke("remote_remove_device", { id });
+}
+
+/** A phone was added. */
+export function onRemoteChanged(handler: () => void): Promise<UnlistenFn> {
+  return subscribe<null>("remote:changed", () => handler());
 }

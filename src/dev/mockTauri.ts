@@ -26,6 +26,12 @@ function install() {
   const presence: Record<number, number> = {};
   const settings: Record<string, string> = { offline_content: "show", map_tiles: "online", idle_lock_minutes: "15" };
 
+  const remote = {
+    running: false,
+    spaces: [] as string[],
+    devices: [] as { id: string; name: string; lastSeen: number }[],
+  };
+
   const libraries = [
     { id: "main", name: "主空间", icon: null, color: "indigo", isMain: true, encrypted: false, unlocked: true, unlockedBy: "app", hasRecovery: false, keyfilePath: null },
     { id: "trip", name: "旅行", icon: "lucide:plane", color: "teal", isMain: false, encrypted: false, unlocked: true, unlockedBy: "app", hasRecovery: false, keyfilePath: null },
@@ -344,6 +350,28 @@ function install() {
     stats_clear: () => {
       settings.stats_mock_cleared = "1"; views.length = 0; for (const k of Object.keys(presence)) delete presence[k as any]; },
     set_setting: (a) => { settings[a.key] = a.value; },
+    // Phone viewing (ADR-069): `__mock.addPhone()` is a phone scanning the code.
+    remote_status: () => ({ ...remote, enabled: remote.running, problem: null }),
+    remote_set_enabled: (a) => { remote.running = a.enabled; },
+    remote_set_space: (a) => { remote.spaces = remote.spaces.filter((x) => x !== a.id).concat(a.open ? [a.id] : []); },
+    remote_remove_device: (a) => { remote.devices = remote.devices.filter((d) => d.id !== a.id); },
+    remote_clear_code: () => null,
+    remote_pair_code: () => {
+      // Looks like a QR, reads as nothing.
+      const size = 37;
+      const eye = (x: number, y: number) => { const r = Math.max(Math.abs(x - 3), Math.abs(y - 3)); return r > 4 ? null : r === 3 || r < 2; };
+      const cells = Array.from({ length: size * size }, (_, i) => {
+        const [x, y] = [i % size, Math.floor(i / size)];
+        return (eye(x, y) ?? eye(size - 1 - x, y) ?? eye(x, size - 1 - y) ?? Math.random() < 0.5) ? "1" : "0";
+      }).join("");
+      return {
+        expiresInMs: 120_000,
+        addresses: [
+          { url: "http://192.168.1.20:47632/", tailscale: false, size, cells },
+          ...(q.has("tailscale") ? [{ url: "http://100.101.5.9:47632/", tailscale: true, size, cells }] : []),
+        ],
+      };
+    },
     list_libraries: () => libraries,
     unlock_library: (a) => { const l = libraries.find((x) => x.id === a.lib || x.id === a.id); if (l) l.unlocked = true; },
     lock_library: (a) => { const l = libraries.find((x) => x.id === a.lib || x.id === a.id); if (l) l.unlocked = false; },
@@ -422,6 +450,10 @@ function install() {
     addMessage(convId = 1, caption = `新文件 ${new Date().toLocaleTimeString()}`) {
       messages.push(text(0 - (Date.now() - now), caption));
       emit("conv:changed", { lib: "main", convId, added: 1, broken: 0, renamed: 0 });
+    },
+    addPhone(name = "iPhone") {
+      remote.devices.unshift({ id: String(Date.now()), name, lastSeen: Date.now() });
+      emit("remote:changed", null);
     },
     views,
     presence,

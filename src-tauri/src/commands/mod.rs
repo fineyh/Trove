@@ -9,6 +9,7 @@ pub mod libraries;
 pub mod marks;
 pub mod media;
 pub mod messages;
+pub mod remote;
 pub mod repair;
 pub mod search;
 pub mod security;
