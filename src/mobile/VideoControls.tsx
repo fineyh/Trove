@@ -4,6 +4,7 @@ import { cn } from "../lib/cn";
 import { formatDuration } from "../lib/media";
 import { clamp } from "./motion";
 import { IconBtn, Spinner } from "./parts";
+import { revive, watch } from "./player";
 
 interface VideoState {
   playing: boolean;
@@ -79,11 +80,27 @@ export function VideoControls({ video: v, durationMs, visible, caption, root, on
   const s = useVideo(v, durationMs ?? 0);
   /** 0–1 while a finger is on the bar. */
   const [scrub, setScrub] = useState<number | null>(null);
+  /** Gave up on the connection; playing starts over. */
+  const [dead, setDead] = useState(false);
   const resume = useRef(false);
   const want = useRef<number | null>(null);
   const track = useRef<HTMLDivElement>(null);
   const fill = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDead = () => {
+      v.pause();
+      setDead(true);
+    };
+    const onError = () => v.error?.code === 2 && onDead();
+    const stop = watch(v, onDead);
+    v.addEventListener("error", onError);
+    return () => {
+      stop();
+      v.removeEventListener("error", onError);
+    };
+  }, [v]);
 
   // Over Wi-Fi a seek takes a moment: ask for the next place only once the
   // last one is there, and then for the newest.
@@ -127,11 +144,14 @@ export function VideoControls({ video: v, durationMs, visible, caption, root, on
     if (resume.current) void v.play().catch(() => {});
   };
   const toggle = () => {
-    if (v.paused || v.ended) void v.play().catch(() => {});
+    if (dead) {
+      setDead(false);
+      revive(v);
+    } else if (v.paused || v.ended) void v.play().catch(() => {});
     else v.pause();
   };
 
-  const busy = s.waiting && scrub === null;
+  const busy = s.waiting && scrub === null && !dead;
   const button = scrub === null && !busy && (visible || !s.playing);
   return (
     <>
@@ -148,11 +168,12 @@ export function VideoControls({ video: v, durationMs, visible, caption, root, on
         >
           {s.playing ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" className="ml-1" />}
         </button>
+        {dead && <p className="glass absolute mt-32 rounded-full px-4 py-1.5 text-sm">连接中断</p>}
       </div>
 
       <div
         className={cn(
-          "absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent pb-[calc(var(--safe-bottom)+6px)] pt-12 transition-opacity duration-slow",
+          "absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent pb-[calc(var(--safe-bottom)+6px)] pt-12 transition-opacity duration-slow [&>*]:mx-auto [&>*]:max-w-[760px]",
           !visible && "opacity-0",
         )}
       >

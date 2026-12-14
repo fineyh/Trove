@@ -8,6 +8,7 @@ import type { MediaPayload, Message } from "../types";
 import * as api from "./api";
 import { pauseAudio } from "./audio";
 import { IconBtn, Spinner } from "./parts";
+import { player } from "./player";
 import { isAnimated } from "./route";
 import { SLIDE_GAP, Stage } from "./stage";
 import { coverTheme } from "./theme";
@@ -211,7 +212,7 @@ export function Viewer({ lib, items, index, originOf, onMove, onClose, onFailed 
           caption && (
             <div
               className={cn(
-                "absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent pb-[calc(var(--safe-bottom)+14px)] pt-12 transition-opacity duration-slow",
+                "absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent pb-[calc(var(--safe-bottom)+14px)] pt-12 transition-opacity duration-slow [&>*]:mx-auto [&>*]:max-w-[760px]",
                 !bars && "opacity-0",
               )}
             >
@@ -268,7 +269,7 @@ function Slide(p: SlideProps) {
     <div className="flex h-full w-full items-center justify-center">
       <div
         ref={contentRef}
-        className="relative shrink-0 will-change-transform"
+        className={cn("relative shrink-0", isImageMedia(media) && "will-change-transform")}
         style={
           shape
             ? { aspectRatio: String(shape), width: `min(100%, calc(100dvh * ${shape}))` }
@@ -340,58 +341,76 @@ function Photo(p: InnerProps) {
   );
 }
 
-/** MediaError codes, in words. 4 is also what a 404 looks like. */
+/** MediaError codes, in words. 4 is also what a 404 looks like. A broken
+ *  connection (2) is the controls' business: it can be tried again. */
 const VIDEO_ERRORS: Record<number, string> = {
-  2: "连接中断",
-  3: "手机无法解码此视频",
-  4: "手机无法播放此格式",
+  3: "此设备无法解码该视频",
+  4: "此设备无法播放该格式",
 };
 
 function Video(p: InnerProps) {
   const { lib, media, active, autoPlay, onVideo, onFailed, onShape } = p;
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
-  const el = useRef<HTMLVideoElement>(null);
+  const holder = useRef<HTMLDivElement>(null);
+  const plays = useRef(autoPlay);
+  plays.current = autoPlay;
 
   useEffect(() => {
-    const v = el.current;
-    if (!active || error || !v) return;
-    // Set here, not in the markup: swiping away has to close the connection,
-    // and that means taking the address off again.
+    if (!active) return;
+    const v = player();
+    let tries = 0;
+    const onStarted = () => setStarted(true);
+    const onTime = () => v.currentTime > 0 && setStarted(true);
+    const onSize = () => onShape(v.videoWidth, v.videoHeight);
+    const onError = () => {
+      const code = v.error?.code;
+      if (!code || !v.getAttribute("src")) return;
+      onFailed();
+      if (code === 2) return;
+      // Also what an iPhone says when the first bytes didn't arrive.
+      if (code === 4 && v.readyState === 0 && tries++ === 0) {
+        const wanted = !v.paused;
+        v.load();
+        if (wanted) void v.play().catch(() => {});
+        return;
+      }
+      setError(VIDEO_ERRORS[code] ?? `播放失败（${code}）`);
+    };
+    v.className = FILL;
+    holder.current!.append(v);
+    v.addEventListener("playing", onStarted);
+    v.addEventListener("seeked", onStarted);
+    v.addEventListener("timeupdate", onTime);
+    v.addEventListener("loadedmetadata", onSize);
+    v.addEventListener("error", onError);
     v.src = api.mediaSrc(lib, media.id);
     onVideo(v);
-    if (autoPlay) void v.play().catch(() => {});
+    if (plays.current) void v.play().catch(() => {});
     return () => {
+      v.removeEventListener("playing", onStarted);
+      v.removeEventListener("seeked", onStarted);
+      v.removeEventListener("timeupdate", onTime);
+      v.removeEventListener("loadedmetadata", onSize);
+      v.removeEventListener("error", onError);
       onVideo(null);
       setStarted(false);
+      // Without an address it also lets go of the connection.
       v.pause();
       v.removeAttribute("src");
       v.load();
+      v.remove();
     };
-  }, [active, error, autoPlay, lib, media.id, onVideo]);
+  }, [active, lib, media.id, onVideo, onFailed, onShape]);
+  useEffect(() => {
+    if (error) onVideo(null);
+  }, [error, onVideo]);
 
-  if (error) return <Failed {...p} text={error} />;
   return (
     <>
-      {active && (
-        <video
-          ref={el}
-          className={FILL}
-          playsInline
-          preload="metadata"
-          onLoadedMetadata={(e) => onShape(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
-          onPlaying={() => setStarted(true)}
-          onSeeked={() => setStarted(true)}
-          onError={(e) => {
-            if (!e.currentTarget.getAttribute("src")) return;
-            const code = e.currentTarget.error?.code ?? 4;
-            setError(VIDEO_ERRORS[code] ?? `播放失败（${code}）`);
-            onFailed();
-          }}
-        />
-      )}
+      <div ref={holder} className={cn("absolute inset-0", error && "invisible")} />
       {/* Over the video until it has a picture of its own. */}
-      {!started && <Thumb {...p} />}
+      {error ? <Failed {...p} text={error} /> : !started && <Thumb {...p} />}
     </>
   );
 }

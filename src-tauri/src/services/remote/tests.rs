@@ -243,6 +243,13 @@ async fn ranges() {
     assert_eq!((status, body.as_slice()), (206, &[253u8, 254, 255][..]));
     assert!(head.contains(&format!("content-range: bytes {}-{}/{len}", len - 3, len - 1)));
 
+    // Pieces are only put together while the file is the same.
+    let tag = head.lines().find_map(|l| l.strip_prefix("etag: ")).expect("etag").to_string();
+    for (known, want) in [(tag.as_str(), 206), ("\"other\"", 200)] {
+        let extra = format!("Range: bytes=0-1\r\nIf-Range: {known}\r\n");
+        assert_eq!(f.send(&f.request(&p, &t, &extra)).await.0, want, "{known}");
+    }
+
     // More than the desktop protocol's 4 MB slice, in one answer.
     let (_, _, body) = f.send(&ask("10-9000009")).await;
     assert_eq!(body.len(), 9_000_000);

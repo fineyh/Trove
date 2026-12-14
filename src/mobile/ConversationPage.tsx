@@ -15,6 +15,8 @@ interface Props {
   space: Space;
   conv: Conversation;
   grid: boolean;
+  /** The list is beside it: nothing to go back to. */
+  wide: boolean;
   /** Message open in the viewer. */
   msg: number | null;
   /** Changes when the page is looked at again. */
@@ -27,7 +29,7 @@ interface Props {
 const isViewable = (m: Message) => m.media !== null && (isImageMedia(m.media) || m.media.kind === "video");
 const NONE: readonly Message[] = Object.freeze([]);
 
-export function ConversationPage({ space, conv, grid, msg, tick, onError, onCheck }: Props) {
+export function ConversationPage({ space, conv, grid, wide, msg, tick, onError, onCheck }: Props) {
   // Each is loaded when first looked at, then kept with its place.
   const gridSeen = useRef(grid);
   const chatSeen = useRef(!grid);
@@ -78,10 +80,12 @@ export function ConversationPage({ space, conv, grid, msg, tick, onError, onChec
   return (
     <div className="absolute inset-0 bg-app">
       <Header>
-        <IconBtn label="返回" onClick={() => back({ lib: space.id, conv: null, grid: false, msg: null })} className="ml-0.5">
-          <ChevronLeft size={26} />
-        </IconBtn>
-        <h1 className="min-w-0 flex-1 truncate text-[17px] font-semibold">{conv.name}</h1>
+        {!wide && (
+          <IconBtn label="返回" onClick={() => back({ lib: space.id, conv: null, grid: false, msg: null })} className="ml-0.5">
+            <ChevronLeft size={26} />
+          </IconBtn>
+        )}
+        <h1 className={cn("min-w-0 flex-1 truncate text-[17px] font-semibold", wide && "pl-5")}>{conv.name}</h1>
         <IconBtn label={grid ? "消息" : "图片和视频"} onClick={() => replace({ ...here, grid: !grid })} className="mr-1 text-app-accent">
           {grid ? <MessageCircle size={22} /> : <LayoutGrid size={22} />}
         </IconBtn>

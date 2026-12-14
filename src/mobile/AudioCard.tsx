@@ -54,7 +54,7 @@ export function AudioCard({ lib, message }: { lib: string; message: Message }) {
         </div>
         <div className="flex gap-2 text-xs text-app-muted">
           {duration !== null && <span className="shrink-0">{formatDuration(current ? audio.posMs : duration)}</span>}
-          <span className="min-w-0 truncate">{current && audio.failed ? "手机无法播放此格式" : messageTitle(message)}</span>
+          <span className="min-w-0 truncate">{current && audio.failed ? "无法播放此格式" : messageTitle(message)}</span>
         </div>
       </div>
     </div>
@@ -67,7 +67,7 @@ export function MiniPlayer() {
   if (audio.key === null) return null;
   const progress = audio.durationMs ? Math.min(1, audio.posMs / audio.durationMs) : 0;
   return (
-    <div className="rise fixed inset-x-3 bottom-[calc(var(--safe-bottom)+10px)] z-30 mx-auto flex h-14 max-w-[480px] items-center overflow-hidden rounded-[18px] bg-app-panel/85 pl-1.5 pr-1 shadow-lg ring-1 ring-app-border/70 backdrop-blur-xl">
+    <div className="rise absolute inset-x-3 bottom-[calc(var(--safe-bottom)+10px)] z-30 mx-auto flex h-14 max-w-[480px] items-center overflow-hidden rounded-[18px] bg-app-panel/85 pl-1.5 pr-1 shadow-lg ring-1 ring-app-border/70 backdrop-blur-xl">
       <IconBtn label={audio.playing ? "暂停" : "播放"} onClick={toggleAudio} className="text-app-accent">
         {audio.playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" className="ml-0.5" />}
       </IconBtn>

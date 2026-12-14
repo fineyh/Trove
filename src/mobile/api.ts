@@ -46,7 +46,9 @@ async function getJson<T>(path: string): Promise<T> {
 }
 
 export async function pair(code: string): Promise<void> {
-  await request("/api/pair", { method: "POST", body: JSON.stringify({ code }) });
+  // An iPad calls itself a Mac; only the screen tells them apart.
+  const touch = navigator.maxTouchPoints > 1;
+  await request("/api/pair", { method: "POST", body: JSON.stringify({ code, touch }) });
 }
 
 export const listSpaces = () => getJson<Space[]>("/api/spaces");

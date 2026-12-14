@@ -4,6 +4,8 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   /* Lying on its side, the notch is at the left or the right. */
   --safe-x: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  /* The list, when it has the conversation beside it. */
+  --list: clamp(264px, 34vw, 360px);
   --header: calc(52px + var(--safe-top));
 }
 

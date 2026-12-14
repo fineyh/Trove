@@ -173,6 +173,9 @@ async fn page(State(r): App, uri: Uri) -> Response {
 #[derive(Deserialize)]
 struct PairArgs {
     code: String,
+    /// Has a touch screen.
+    #[serde(default)]
+    touch: bool,
 }
 
 /// The browser drops it after as long as the computer does, counted from
@@ -190,7 +193,8 @@ async fn pair(State(r): App, headers: HeaderMap, body: Bytes) -> Response {
     if token(&headers).is_some_and(|t| r.auth.check(t)) {
         return StatusCode::NO_CONTENT.into_response();
     }
-    let name = device_name(headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default());
+    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let name = device_name(ua, args.touch);
     match tokio::task::spawn_blocking(move || r.auth.redeem(&args.code, &name)).await {
         Ok(Some(t)) => {
             events::emit_remote_changed();

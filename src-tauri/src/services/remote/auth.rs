@@ -193,9 +193,13 @@ impl Auth {
     }
 }
 
-/// What to call a phone in the list, from its User-Agent. Chrome on Android
-/// hides the model ("K"), other browsers may give it.
-pub fn device_name(ua: &str) -> String {
+/// What to call a device in the list, from its User-Agent. Chrome on Android
+/// hides the model ("K"), other browsers may give it. An iPad says it is a
+/// Mac, but no Mac has a touch screen.
+pub fn device_name(ua: &str, touch: bool) -> String {
+    if touch && ua.contains("Macintosh") {
+        return "iPad".into();
+    }
     for (mark, name) in [("iPhone", "iPhone"), ("iPad", "iPad")] {
         if ua.contains(mark) {
             return name.into();
@@ -215,7 +219,7 @@ pub fn device_name(ua: &str) -> String {
             return name.into();
         }
     }
-    "手机".into()
+    "未知设备".into()
 }
 
 #[cfg(test)]
@@ -305,9 +309,11 @@ pub(super) mod tests {
             ("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/131.0.0.0", "Android"),
             ("Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; wv) AppleWebKit/537.36", "Pixel 8"),
             ("Mozilla/5.0 (Android 14; Mobile; rv:132.0) Gecko/132.0 Firefox/132.0", "Android"),
-            ("curl/8", "手机"),
+            ("curl/8", "未知设备"),
         ] {
-            assert_eq!(device_name(ua), want, "{ua}");
+            assert_eq!(device_name(ua, false), want, "{ua}");
         }
+        let mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15";
+        assert_eq!((device_name(mac, false), device_name(mac, true)), ("Mac".into(), "iPad".into()));
     }
 }

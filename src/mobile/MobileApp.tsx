@@ -1,4 +1,4 @@
-import { Lock, MonitorOff, QrCode, WifiOff, type LucideIcon } from "lucide-react";
+import { Lock, MessagesSquare, MonitorOff, QrCode, WifiOff, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "../lib/cn";
 import type { Conversation } from "../types";
@@ -6,6 +6,7 @@ import * as api from "./api";
 import { MiniPlayer } from "./AudioCard";
 import { stopAudio, useAudioLoaded } from "./audio";
 import { ConversationPage } from "./ConversationPage";
+import { useWide } from "./layout";
 import { ListPage } from "./ListPage";
 import { Spinner } from "./parts";
 import { isAnimated, open, replace, useRoute } from "./route";
@@ -30,9 +31,9 @@ interface Shown {
 }
 
 const CLOSED: Record<Closed, { icon: LucideIcon; text: string; hint: string }> = {
-  offline: { icon: WifiOff, text: "无法连接电脑", hint: "确认 Trove 正在运行，且手机和电脑在同一 Wi-Fi" },
+  offline: { icon: WifiOff, text: "无法连接电脑", hint: "确认 Trove 正在运行，且与此设备在同一 Wi-Fi" },
   locked: { icon: Lock, text: "电脑上的 Trove 已锁定", hint: "在电脑上解锁后重试" },
-  unpaired: { icon: QrCode, text: "还未添加这部手机", hint: "在电脑上打开 设置 → 手机查看，用相机扫描二维码" },
+  unpaired: { icon: QrCode, text: "此设备尚未连接", hint: "在电脑上打开 设置 → 移动端访问，用相机扫描二维码" },
   expired: { icon: QrCode, text: "二维码已过期", hint: "在电脑上生成新的二维码，再扫描一次" },
   empty: { icon: MonitorOff, text: "没有可查看的空间", hint: "空间未开放，或在电脑上处于锁定状态" },
 };
@@ -96,6 +97,7 @@ export function MobileApp() {
   const [lost, setLost] = useState(false);
   const [busy, setBusy] = useState(false);
   const playerOpen = useAudioLoaded();
+  const wide = useWide();
   /** Goes up whenever the pages should look for new content. */
   const [tick, setTick] = useState(0);
   const run = useRef(0);
@@ -197,10 +199,10 @@ export function MobileApp() {
   if (conv && spaceId) {
     const same = shown !== null && !shown.leaving && shown.lib === spaceId && shown.conv.id === conv.id;
     if (!same || shown.conv !== conv || shown.grid !== route.grid) {
-      setShown({ lib: spaceId, conv, grid: route.grid, moves: same ? shown.moves : isAnimated(), leaving: false });
+      setShown({ lib: spaceId, conv, grid: route.grid, moves: same ? shown.moves : !wide && isAnimated(), leaving: false });
     }
   } else if (shown && !shown.leaving) {
-    setShown(isAnimated() && content ? { ...shown, moves: true, leaving: true } : null);
+    setShown(!wide && isAnimated() && content ? { ...shown, moves: true, leaving: true } : null);
   }
 
   if (!content) {
@@ -218,18 +220,26 @@ export function MobileApp() {
       style={{ ["--bottom" as string]: playerOpen ? "calc(var(--safe-bottom) + 72px)" : "var(--safe-bottom)" }}
     >
       <div
-        aria-hidden={conv !== null}
+        aria-hidden={conv !== null && !wide}
         className={cn(
-          "absolute inset-0 ease-out",
-          shown?.moves && "transition-transform duration-[340ms]",
-          conv && "-translate-x-1/4",
+          "absolute inset-y-0 left-0 ease-out",
+          wide ? "w-[var(--list)] border-r border-app-border" : "w-full",
+          !wide && shown?.moves && "transition-transform duration-[340ms]",
+          !wide && conv && "-translate-x-1/4",
         )}
       >
         <ListPage
           spaces={spaces}
           space={space}
           conversations={content.conversations}
-          onOpen={(id) => open({ lib: space.id, conv: id, grid: false, msg: null })}
+          wide={wide}
+          active={conv?.id ?? null}
+          onOpen={(id) => {
+            const to = { lib: space.id, conv: id, grid: false, msg: null };
+            // Beside each other, going through the list is one step back.
+            if (wide && route.conv !== null) replace(to);
+            else open(to);
+          }}
           onSwitch={(id) => {
             stopAudio();
             keepSpace(id);
@@ -237,26 +247,39 @@ export function MobileApp() {
           }}
         />
       </div>
-      {shown && (
-        <div
-          key={`${space.id}/${shown.conv.id}`}
-          className={cn("absolute inset-0 z-20 shadow-2xl", shown.moves && (shown.leaving ? "page-out" : "page-in"))}
-          onAnimationEnd={(e) => {
-            if (e.target === e.currentTarget && shown.leaving) setShown(null);
-          }}
-        >
-          <ConversationPage
-            space={space}
-            conv={shown.conv}
-            grid={shown.grid}
-            msg={shown.leaving ? null : route.msg}
-            tick={tick}
-            onError={onError}
-            onCheck={onCheck}
-          />
-        </div>
-      )}
-      <MiniPlayer />
+      <div className={cn("absolute inset-y-0 right-0", wide ? "left-[var(--list)]" : "pointer-events-none left-0 z-20 [&>*]:pointer-events-auto")}>
+        {shown && (
+          <div
+            key={`${space.id}/${shown.conv.id}`}
+            className={cn(
+              "absolute inset-0",
+              !wide && "shadow-2xl",
+              !wide && shown.moves && (shown.leaving ? "page-out" : "page-in"),
+            )}
+            onAnimationEnd={(e) => {
+              if (e.target === e.currentTarget && shown.leaving) setShown(null);
+            }}
+          >
+            <ConversationPage
+              space={space}
+              conv={shown.conv}
+              grid={shown.grid}
+              wide={wide}
+              msg={shown.leaving ? null : route.msg}
+              tick={tick}
+              onError={onError}
+              onCheck={onCheck}
+            />
+          </div>
+        )}
+        {wide && !shown && content.conversations !== null && (
+          <div className="flex h-full flex-col items-center justify-center gap-4 pb-[6vh] text-app-muted">
+            <MessagesSquare size={44} strokeWidth={1.4} />
+            选择一个会话
+          </div>
+        )}
+        <MiniPlayer />
+      </div>
       {lost && (
         <button
           type="button"

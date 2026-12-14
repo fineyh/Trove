@@ -1,4 +1,4 @@
-//! The settings page 「手机查看」 (ADR-069).
+//! The settings page 「移动端访问」 (ADR-069).
 
 use super::run_blocking;
 use crate::services::remote::{auth::CODE_TTL, net, service, PORT};

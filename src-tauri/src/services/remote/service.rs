@@ -215,7 +215,7 @@ pub fn new_code() -> AppResult<String> {
         return Err(AppError::Locked("app".into()));
     }
     if RUNNING.lock().is_none() {
-        return Err(AppError::InvalidArg("手机查看未开启".into()));
+        return Err(AppError::InvalidArg("移动端访问未开启".into()));
     }
     Ok(AUTH.new_code())
 }

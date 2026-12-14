@@ -23,13 +23,19 @@ where
     let Ok(mut file) = tokio::fs::File::open(path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let len = match file.metadata().await {
-        Ok(m) if m.is_file() => m.len(),
+    let (len, changed) = match file.metadata().await {
+        Ok(m) if m.is_file() => (m.len(), m.modified().ok()),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
+    // Tells a player that fetches the file piece by piece that the pieces
+    // belong together.
+    let age = changed.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+    let tag = format!("\"{len:x}-{:x}\"", age.as_nanos());
+    let same = headers.get(header::IF_RANGE).map_or(true, |v| v.as_bytes() == tag.as_bytes());
 
     let range = headers
         .get(header::RANGE)
+        .filter(|_| same)
         .and_then(|v| v.to_str().ok())
         .map(|h| parse_range(h, len));
     let (start, n, partial) = match range {
@@ -67,6 +73,7 @@ where
         header::CONTENT_TYPE,
         HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
     );
+    h.insert(header::ETAG, HeaderValue::from_str(&tag).expect("hex"));
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     h.insert(header::CONTENT_LENGTH, HeaderValue::from(n));
     if partial {

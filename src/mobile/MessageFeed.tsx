@@ -12,8 +12,8 @@ import type { Feed } from "./useFeed";
 /** Space left and right of the messages. */
 const SIDE = 12;
 const GAP = 3;
-/** Wider screens (tablets) keep the album at a comfortable size. */
-const ALBUM_MAX = 460;
+/** Wider screens keep the messages in a column that is easy to follow. */
+const COLUMN_MAX = 640;
 /** Pictures per block. Counted from the newest, so older pages don't push
  *  the ones on screen around. */
 const ALBUM_SIZE = 9;
@@ -41,7 +41,7 @@ export function MessageFeed({ lib, feed, onOpen }: Props) {
   }, []);
 
   const days = useMemo(() => byDay(items ?? []), [items]);
-  const block = Math.min(width - SIDE * 2, ALBUM_MAX);
+  const block = Math.min(width, COLUMN_MAX) - SIDE * 2;
 
   return (
     <>
@@ -53,8 +53,8 @@ export function MessageFeed({ lib, feed, onOpen }: Props) {
         className="scroller flex h-full flex-col-reverse"
       >
         <div
-          className="mb-auto pb-[calc(var(--bottom)+14px)] pt-[calc(var(--header)+4px)]"
-          style={{ paddingLeft: SIDE, paddingRight: SIDE }}
+          className="mx-auto mb-auto w-full pb-[calc(var(--bottom)+14px)] pt-[calc(var(--header)+4px)]"
+          style={{ maxWidth: COLUMN_MAX, paddingLeft: SIDE, paddingRight: SIDE }}
         >
           {items !== null && more && <Older failed={failed} onSeen={loadOlder} tick={items} />}
           {items?.length === 0 && <p className="pt-[30vh] text-center text-app-muted">还没有内容</p>}
@@ -281,7 +281,7 @@ const One = memo(function One({
   }
   if (isTile(message)) {
     const ratio = media.width && media.height ? Math.min(2.2, Math.max(0.56, media.width / media.height)) : 4 / 3;
-    const w = Math.round(Math.min(width * 0.82, 340 * ratio, Math.max(media.width ?? 340, 140)));
+    const w = Math.round(Math.min(width * 0.82, (width > 480 ? 420 : 340) * ratio, Math.max(media.width ?? 340, 140)));
     return (
       <button
         type="button"

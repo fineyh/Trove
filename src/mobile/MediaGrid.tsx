@@ -18,22 +18,28 @@ interface Props {
 export function MediaGrid({ lib, feed, items, onOpen }: Props) {
   const months = useMemo(() => byMonth(items), [items]);
   return (
-    <div className="scroller h-full pb-[var(--bottom)] pt-[var(--header)]">
-      {months.map((m) => (
-        <section key={m.key}>
-          <h2 className="sticky top-[var(--header)] z-10 bg-app/80 px-4 pb-2 pt-2.5 text-[16px] font-semibold backdrop-blur-xl">{m.label}</h2>
-          <div className="grid grid-cols-3 gap-[2px] sm:grid-cols-5">
-            {m.items.map((x) => (
-              <Cell key={x.id} lib={lib} message={x} onOpen={onOpen} />
-            ))}
-          </div>
-        </section>
-      ))}
-      {feed.items === null && !feed.failed && <Spinner className="absolute inset-0 text-app-muted" />}
-      {feed.items !== null && feed.more && <Older failed={feed.failed} onSeen={feed.loadOlder} tick={feed.items} />}
-      {feed.items !== null && !feed.more && items.length === 0 && (
-        <p className="pt-[30vh] text-center text-app-muted">没有图片或视频</p>
-      )}
+    // The space for the header is inside, not padding of the scroller: what
+    // sticks would count that twice and hang in the middle of the pictures.
+    <div className="scroller h-full">
+      <div className="pb-[var(--bottom)] pt-[var(--header)]">
+        {months.map((m) => (
+          <section key={m.key}>
+            <h2 className="sticky top-[var(--header)] z-10 bg-app/80 px-4 pb-2 pt-2.5 text-[16px] font-semibold backdrop-blur-xl">
+              {m.label}
+            </h2>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min((100%-4px)/3,150px),1fr))] gap-[2px]">
+              {m.items.map((x) => (
+                <Cell key={x.id} lib={lib} message={x} onOpen={onOpen} />
+              ))}
+            </div>
+          </section>
+        ))}
+        {feed.items === null && !feed.failed && <Spinner className="absolute inset-0 text-app-muted" />}
+        {feed.items !== null && feed.more && <Older failed={feed.failed} onSeen={feed.loadOlder} tick={feed.items} />}
+        {feed.items !== null && !feed.more && items.length === 0 && (
+          <p className="pt-[30vh] text-center text-app-muted">没有图片或视频</p>
+        )}
+      </div>
     </div>
   );
 }

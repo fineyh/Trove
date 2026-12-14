@@ -3,11 +3,13 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { MobileApp } from "./MobileApp";
+import { armPlayer } from "./player";
 import { startTheme } from "./theme";
 import "../styles.css";
 import "./mobile.css";
 
 startTheme();
+armPlayer();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

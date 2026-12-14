@@ -7,7 +7,8 @@ export interface AlbumRow {
   height: number;
 }
 
-const MAX_PER_ROW = 4;
+/** Pictures on a line, at most: on a phone, and on a wide column. */
+const perRow = (width: number) => (width > 480 ? 5 : 4);
 
 /** Very long or wide pictures are cropped to something that fits a line. */
 export const tileRatio = (w: number | null, h: number | null) =>
@@ -15,7 +16,7 @@ export const tileRatio = (w: number | null, h: number | null) =>
 
 /** Breaks the lines so their heights stay closest to one another. */
 export function albumRows(ratios: readonly number[], width: number, gap: number): AlbumRow[] {
-  const target = Math.min(190, Math.max(120, width * 0.42));
+  const target = Math.min(210, Math.max(120, width * 0.42));
   const n = ratios.length;
   const cost = [0, ...Array<number>(n).fill(Infinity)];
   const from = Array<number>(n + 1).fill(0);
@@ -25,7 +26,7 @@ export function albumRows(ratios: readonly number[], width: number, gap: number)
     return (width - gap * (b - a - 1)) / sum;
   };
   for (let end = 1; end <= n; end++) {
-    for (let start = Math.max(0, end - MAX_PER_ROW); start < end; start++) {
+    for (let start = Math.max(0, end - perRow(width)); start < end; start++) {
       const c = cost[start] + (height(start, end) - target) ** 2;
       if (c < cost[end]) {
         cost[end] = c;
