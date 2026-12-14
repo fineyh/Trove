@@ -1,32 +1,54 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Lock, MonitorOff, QrCode, WifiOff, type LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { cn } from "../lib/cn";
 import type { Conversation } from "../types";
 import * as api from "./api";
-import { MediaPage } from "./MediaPage";
-import { open, replace, useRoute } from "./route";
+import { MiniPlayer } from "./AudioCard";
+import { stopAudio, useAudioLoaded } from "./audio";
+import { ConversationPage } from "./ConversationPage";
+import { ListPage } from "./ListPage";
+import { Spinner } from "./parts";
+import { isAnimated, open, replace, useRoute } from "./route";
 
-type State =
-  | { at: "connecting" | "offline" | "locked" | "unpaired" | "expired" | "empty" }
-  | { at: "ready"; space: api.Space; conversations: Conversation[] };
+/** Why there is nothing to show. */
+type Closed = "offline" | "locked" | "unpaired" | "expired" | "empty";
 
-const TEXT: Record<Exclude<State["at"], "ready">, string> = {
-  connecting: "正在连接…",
-  offline: "无法连接电脑",
-  locked: "电脑上的 Trove 已锁定",
-  unpaired: "请用相机扫描电脑上的二维码",
-  expired: "二维码已过期，请扫描新的",
-  empty: "电脑上没有开放的空间，或空间已锁定",
-};
-
-function stateFor(e: unknown): State {
-  const status = e instanceof api.ApiError ? e.status : -1;
-  if (status === 401) return { at: "unpaired" };
-  if (status === 423) return { at: "locked" };
-  // 404 here means the space was locked between the two requests.
-  if (status === 404) return { at: "empty" };
-  return { at: "offline" };
+interface Content {
+  spaces: api.Space[];
+  space: api.Space;
+  /** null while they are on their way. */
+  conversations: Conversation[] | null;
 }
 
-/** The pairing code from the QR, taken out of the address bar at once. */
+interface Shown {
+  lib: string;
+  conv: Conversation;
+  grid: boolean;
+  /** Slides in, or out. */
+  moves: boolean;
+  leaving: boolean;
+}
+
+const CLOSED: Record<Closed, { icon: LucideIcon; text: string; hint: string }> = {
+  offline: { icon: WifiOff, text: "无法连接电脑", hint: "确认 Trove 正在运行，且手机和电脑在同一 Wi-Fi" },
+  locked: { icon: Lock, text: "电脑上的 Trove 已锁定", hint: "在电脑上解锁后重试" },
+  unpaired: { icon: QrCode, text: "还未添加这部手机", hint: "在电脑上打开 设置 → 手机查看，用相机扫描二维码" },
+  expired: { icon: QrCode, text: "二维码已过期", hint: "在电脑上生成新的二维码，再扫描一次" },
+  empty: { icon: MonitorOff, text: "没有可查看的空间", hint: "空间未开放，或在电脑上处于锁定状态" },
+};
+
+function closedBy(e: unknown): Closed {
+  const status = e instanceof api.ApiError ? e.status : 0;
+  if (status === 401) return "unpaired";
+  if (status === 423) return "locked";
+  // The space was locked between the two requests.
+  if (status === 404) return "empty";
+  return "offline";
+}
+
+// ─── pairing ────────────────────────────────────────────────────────────────
+
+/** The code from the QR, taken out of the address bar at once. */
 function takeCode(): string | null {
   const m = /^#p=([0-9a-f]+)$/.exec(window.location.hash);
   if (!m) return null;
@@ -41,115 +63,230 @@ let pairing: Promise<void> | null = null;
   if (code) pairing = api.pair(code);
 }
 
-async function load(): Promise<State> {
-  if (pairing) {
-    try {
-      await pairing;
-    } catch (e) {
-      const s = stateFor(e);
-      return s.at === "unpaired" ? { at: "expired" } : s;
-    }
-    pairing = null;
-  }
+// ─── which space ────────────────────────────────────────────────────────────
+
+const LAST_SPACE = "trove.space";
+
+function lastSpace(): string | null {
   try {
-    const [space] = await api.listSpaces();
-    if (!space) return { at: "empty" };
-    return { at: "ready", space, conversations: await api.listConversations(space.id) };
-  } catch (e) {
-    return stateFor(e);
+    return window.localStorage.getItem(LAST_SPACE);
+  } catch {
+    return null;
   }
 }
 
-export function MobileApp() {
-  const [state, setState] = useState<State>({ at: "connecting" });
-  const route = useRoute();
+function keepSpace(id: string): void {
+  try {
+    window.localStorage.setItem(LAST_SPACE, id);
+  } catch {
+    // Private browsing: it starts at the first space next time.
+  }
+}
 
-  const refresh = useCallback(() => {
-    void load().then(setState);
+// ─── app ────────────────────────────────────────────────────────────────────
+
+export function MobileApp() {
+  const route = useRoute();
+  const routed = useRef(route);
+  routed.current = route;
+
+  const [content, setContent] = useState<Content | null>(null);
+  const [closed, setClosed] = useState<Closed | null>(null);
+  /** Content is on screen, but the computer stopped answering. */
+  const [lost, setLost] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const playerOpen = useAudioLoaded();
+  /** Goes up whenever the pages should look for new content. */
+  const [tick, setTick] = useState(0);
+  const run = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const mine = ++run.current;
+    const stale = () => mine !== run.current;
+    setBusy(true);
+    try {
+      if (pairing) {
+        try {
+          await pairing;
+        } catch (e) {
+          const why = closedBy(e);
+          if (!stale()) setClosed(why === "unpaired" ? "expired" : why);
+          return;
+        } finally {
+          pairing = null;
+        }
+      }
+      const spaces = await api.listSpaces();
+      if (stale()) return;
+      const wanted = [routed.current.lib, lastSpace()];
+      const space = wanted.map((id) => spaces.find((s) => s.id === id)).find(Boolean) ?? spaces[0];
+      if (!space) throw new api.ApiError(404);
+      keepSpace(space.id);
+      if (routed.current.lib !== space.id) replace({ lib: space.id, conv: null, grid: false, msg: null });
+      // The name is there at once; the list follows.
+      setContent((old) => ({ spaces, space, conversations: old?.space.id === space.id ? old.conversations : null }));
+      const conversations = await api.listConversations(space.id);
+      if (stale()) return;
+      setContent({ spaces, space, conversations });
+      setClosed(null);
+      setLost(false);
+      setTick((t) => t + 1);
+    } catch (e) {
+      if (stale()) return;
+      const why = closedBy(e);
+      if (why === "offline") {
+        // What is on screen may stay; everything else has to go.
+        setLost(true);
+        setClosed((old) => old ?? "offline");
+      } else {
+        setContent(null);
+        setClosed(why);
+        stopAudio();
+      }
+    } finally {
+      if (!stale()) setBusy(false);
+    }
   }, []);
 
   useEffect(() => {
-    refresh();
+    void refresh();
     const onShow = () => {
-      if (document.visibilityState === "visible") refresh();
+      if (document.visibilityState === "visible") void refresh();
     };
-    document.addEventListener("visibilitychange", onShow);
-    return () => document.removeEventListener("visibilitychange", onShow);
-  }, [refresh]);
-
-  // A second scan in a tab that is already open only changes the hash.
-  useEffect(() => {
+    // A second scan in a tab that is already open only changes the hash.
     const onHash = () => {
       const code = takeCode();
       if (!code) return;
       pairing = api.pair(code);
-      refresh();
+      void refresh();
     };
+    document.addEventListener("visibilitychange", onShow);
     window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    return () => {
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("hashchange", onHash);
+    };
   }, [refresh]);
 
-  const conv = state.at === "ready" ? state.conversations.find((c) => c.id === route.conv) : undefined;
+  const onError = useCallback(
+    (e: unknown) => {
+      if (api.isUnreachable(e)) setLost(true);
+      else void refresh();
+    },
+    [refresh],
+  );
+  const onCheck = useCallback(() => void refresh(), [refresh]);
+
+  // The browser's back button can lead into another space.
+  const spaceId = content?.space.id;
   useEffect(() => {
-    if (state.at === "ready" && route.conv !== null && !conv) replace({ conv: null, msg: null });
-  }, [state, route.conv, conv]);
+    if (spaceId && route.lib && route.lib !== spaceId) void refresh();
+  }, [route.lib, spaceId, refresh]);
 
-  if (state.at !== "ready") {
-    return (
-      <Screen>
-        <div className="flex h-full flex-col items-center justify-center gap-5 px-8 text-center text-base text-app-secondary">
-          {TEXT[state.at]}
-          {state.at !== "connecting" && (
-            <button
-              type="button"
-              className="h-10 rounded-lg bg-app-hover/[0.07] px-5 text-base text-app-fg active:bg-app-hover/[0.12]"
-              onClick={() => {
-                setState({ at: "connecting" });
-                refresh();
-              }}
-            >
-              重试
-            </button>
-          )}
-        </div>
-      </Screen>
-    );
+  const conversations = content?.conversations;
+  const inSpace = route.lib === spaceId;
+  const conv = (inSpace && conversations?.find((c) => c.id === route.conv)) || null;
+  useEffect(() => {
+    if (inSpace && conversations && route.conv !== null && !conv) {
+      replace({ lib: route.lib, conv: null, grid: false, msg: null });
+    }
+  }, [inSpace, conversations, route.lib, route.conv, conv]);
+
+  // A page that is left stays until it has slid out.
+  const [shown, setShown] = useState<Shown | null>(null);
+  if (conv && spaceId) {
+    const same = shown !== null && !shown.leaving && shown.lib === spaceId && shown.conv.id === conv.id;
+    if (!same || shown.conv !== conv || shown.grid !== route.grid) {
+      setShown({ lib: spaceId, conv, grid: route.grid, moves: same ? shown.moves : isAnimated(), leaving: false });
+    }
+  } else if (shown && !shown.leaving) {
+    setShown(isAnimated() && content ? { ...shown, moves: true, leaving: true } : null);
   }
 
-  if (conv) {
-    return (
-      <Screen>
-        <MediaPage key={`${state.space.id}/${conv.id}`} lib={state.space.id} conv={conv} msg={route.msg} onDenied={refresh} />
-      </Screen>
+  if (!content) {
+    return closed ? (
+      <ClosedScreen why={closed} busy={busy} onRetry={() => void refresh()} />
+    ) : (
+      <Spinner size={26} className="fixed inset-0 text-app-muted" />
     );
   }
-
+  const { spaces, space } = content;
   return (
-    <Screen>
-      <header className="flex h-12 shrink-0 items-center px-4 text-lg font-semibold">{state.space.name}</header>
-      <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
-        {state.conversations.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            onClick={() => open({ conv: c.id, msg: null })}
-            className="flex h-16 w-full items-center gap-3 px-4 text-left active:bg-app-hover/[0.07]"
-          >
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-app-accent/10 text-lg font-medium text-app-accent">
-              {[...c.name.trim()][0] ?? "?"}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-base font-medium">{c.name}</span>
-              <span className="block truncate text-sm text-app-muted">{c.messageCount} 条</span>
-            </span>
-          </button>
-        ))}
-        {state.conversations.length === 0 && <p className="p-8 text-center text-base text-app-muted">没有会话</p>}
+    <div
+      className="fixed inset-x-[var(--safe-x)] inset-y-0 select-none overflow-hidden bg-app text-app-fg"
+      // What pages leave free at the bottom: the phone's own bar, the player.
+      style={{ ["--bottom" as string]: playerOpen ? "calc(var(--safe-bottom) + 72px)" : "var(--safe-bottom)" }}
+    >
+      <div
+        aria-hidden={conv !== null}
+        className={cn(
+          "absolute inset-0 ease-out",
+          shown?.moves && "transition-transform duration-[340ms]",
+          conv && "-translate-x-1/4",
+        )}
+      >
+        <ListPage
+          spaces={spaces}
+          space={space}
+          conversations={content.conversations}
+          onOpen={(id) => open({ lib: space.id, conv: id, grid: false, msg: null })}
+          onSwitch={(id) => {
+            stopAudio();
+            keepSpace(id);
+            replace({ lib: id, conv: null, grid: false, msg: null });
+          }}
+        />
       </div>
-    </Screen>
+      {shown && (
+        <div
+          key={`${space.id}/${shown.conv.id}`}
+          className={cn("absolute inset-0 z-20 shadow-2xl", shown.moves && (shown.leaving ? "page-out" : "page-in"))}
+          onAnimationEnd={(e) => {
+            if (e.target === e.currentTarget && shown.leaving) setShown(null);
+          }}
+        >
+          <ConversationPage
+            space={space}
+            conv={shown.conv}
+            grid={shown.grid}
+            msg={shown.leaving ? null : route.msg}
+            tick={tick}
+            onError={onError}
+            onCheck={onCheck}
+          />
+        </div>
+      )}
+      <MiniPlayer />
+      {lost && (
+        <button
+          type="button"
+          onClick={() => void refresh()}
+          className="rise fixed left-1/2 top-[calc(var(--header)+8px)] z-30 flex h-10 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-app-fg pl-4 pr-5 text-sm font-medium text-app shadow-lg active:opacity-80"
+        >
+          <WifiOff size={16} />
+          无法连接电脑
+          <span className="pl-1 opacity-70">{busy ? "连接中…" : "重试"}</span>
+        </button>
+      )}
+    </div>
   );
 }
 
-function Screen({ children }: { children: ReactNode }) {
-  return <div className="flex h-dvh flex-col bg-app pt-[env(safe-area-inset-top)] text-app-fg">{children}</div>;
+function ClosedScreen({ why, busy, onRetry }: { why: Closed; busy: boolean; onRetry: () => void }) {
+  const { icon: Icon, text, hint } = CLOSED[why];
+  return (
+    <div className="fixed inset-0 flex flex-col items-center justify-center bg-app px-10 pb-[12vh] text-center text-app-fg">
+      <Icon size={44} strokeWidth={1.5} className="text-app-muted" />
+      <h1 className="pt-5 text-xl font-semibold">{text}</h1>
+      <p className="max-w-[280px] pt-2 text-base text-app-secondary">{hint}</p>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onRetry}
+        className="mt-7 flex h-12 min-w-[132px] items-center justify-center rounded-full bg-app-accent px-8 text-[16px] font-medium text-app-on-accent transition-opacity active:opacity-80 disabled:opacity-60"
+      >
+        {busy ? "连接中…" : "重试"}
+      </button>
+    </div>
+  );
 }

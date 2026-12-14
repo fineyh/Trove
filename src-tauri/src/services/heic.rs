@@ -56,6 +56,17 @@ fn fit(w: u32, h: u32, max: u32) -> (u32, u32) {
     (((w as f64 * s).round() as u32).max(1), ((h as f64 * s).round() as u32).max(1))
 }
 
+/// `fit` for a phone's screen, where a long screenshot is as wide as the
+/// screen, not as high: its short side keeps half of `max`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn fit_phone(w: u32, h: u32, max: u32) -> (u32, u32) {
+    /// A JPEG can't be longer than 65535, and memory runs out before that.
+    const LONGEST: f64 = 16_000.0;
+    let (short, long) = (w.min(h) as f64, w.max(h) as f64);
+    let by_short = long * (max as f64 / 2.0 / short).min(1.0);
+    fit(w, h, (max as f64).max(by_short.min(LONGEST)).round() as u32)
+}
+
 /// A top-down 24-bit BMP around rows that are already BGR, 4-byte padded.
 fn bmp_header(w: u32, h: u32, data_len: usize) -> [u8; 54] {
     let mut b = [0u8; 54];
@@ -79,7 +90,7 @@ fn stride(w: u32) -> u32 {
 
 #[cfg(windows)]
 mod imp {
-    use super::{bmp_header, fit, stride, Decoded};
+    use super::{bmp_header, fit, fit_phone, stride, Decoded};
     use std::cell::RefCell;
     use std::path::Path;
     use windows::core::{Interface, Result, HSTRING, PCWSTR, PWSTR};
@@ -160,7 +171,7 @@ mod imp {
         height: u32,
     }
 
-    fn open(f: &IWICImagingFactory, path: &Path, max_edge: Option<u32>) -> Result<Source> {
+    fn open(f: &IWICImagingFactory, path: &Path, size: impl Fn(u32, u32) -> (u32, u32)) -> Result<Source> {
         let wpath = HSTRING::from(path.as_os_str());
         unsafe {
             let dec = f.CreateDecoderFromFilename(
@@ -175,14 +186,11 @@ mod imp {
             let (mut ow, mut oh) = (0, 0);
             src.GetSize(&mut ow, &mut oh)?;
 
-            if let Some(max) = max_edge {
-                let (w, h) = (ow, oh);
-                let (tw, th) = fit(w, h, max);
-                if (tw, th) != (w, h) {
-                    let s = f.CreateBitmapScaler()?;
-                    s.Initialize(&src, tw, th, WICBitmapInterpolationModeFant)?;
-                    src = s.cast()?;
-                }
+            let (w, h) = size(ow, oh);
+            if (w, h) != (ow, oh) {
+                let s = f.CreateBitmapScaler()?;
+                s.Initialize(&src, w, h, WICBitmapInterpolationModeFant)?;
+                src = s.cast()?;
             }
             if o != 1 {
                 // Turning reads the source in columns. A JPEG straight from
@@ -210,7 +218,7 @@ mod imp {
 
     pub fn decode_bmp(path: &Path, max_edge: Option<u32>) -> Result<Decoded> {
         let f = factory()?;
-        let src = open(&f, path, max_edge)?;
+        let src = open(&f, path, |w, h| max_edge.map_or((w, h), |max| fit(w, h, max)))?;
         unsafe {
             let (mut w, mut h) = (0, 0);
             src.pixels.GetSize(&mut w, &mut h)?;
@@ -245,7 +253,7 @@ mod imp {
 
     pub fn encode_jpeg(path: &Path, max_edge: u32, quality: f32) -> Result<Vec<u8>> {
         let f = factory()?;
-        let src = open(&f, path, Some(max_edge))?;
+        let src = open(&f, path, |w, h| fit_phone(w, h, max_edge))?;
         unsafe {
             let (mut w, mut h) = (0, 0);
             src.pixels.GetSize(&mut w, &mut h)?;
@@ -299,6 +307,10 @@ mod tests {
         assert_eq!(fit(3024, 4032, 640), (480, 640));
         assert_eq!(fit(300, 200, 640), (300, 200));
         assert_eq!(fit(300, 200, 0), (300, 200));
+        assert_eq!(fit_phone(4032, 3024, 2560), (2560, 1920));
+        assert_eq!(fit_phone(1179, 9000, 2560), (1179, 9000), "a long screenshot stays readable");
+        assert_eq!(fit_phone(2000, 40_000, 2560), (800, 16_000));
+        assert_eq!(fit_phone(300, 200, 2560), (300, 200));
     }
 
     #[test]

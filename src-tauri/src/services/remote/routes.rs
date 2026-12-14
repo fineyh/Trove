@@ -30,7 +30,9 @@ pub fn router(remote: Arc<Remote>) -> Router {
     let private = Router::new()
         .route("/api/spaces", get(spaces))
         .route("/api/{lib}/conversations", get(conversation_list))
+        .route("/api/{lib}/conversations/{id}/messages", get(conversation_messages))
         .route("/api/{lib}/conversations/{id}/media", get(conversation_media))
+        .route("/m/{lib}/avatar/{id}", get(avatar))
         .route("/m/{lib}/thumb/{id}", get(thumb))
         .route("/m/{lib}/preview/{id}", get(preview_jpeg))
         .route("/m/{lib}/media/{id}", get(original))
@@ -224,33 +226,69 @@ struct PageArgs {
 }
 
 #[derive(Serialize)]
-struct MediaPage {
+struct MessagePage {
     items: Vec<messages::MessagePayload>,
     more: bool,
 }
 
 /// Newest page first; inside a page oldest → newest, as on the desktop.
-async fn conversation_media(
-    State(r): App,
-    Path((lib, id)): Path<(String, i64)>,
-    Query(q): Query<PageArgs>,
-) -> Result<Response, StatusCode> {
+async fn page_of(r: App, lib: String, conv_id: i64, q: PageArgs, media_only: bool) -> Result<Response, StatusCode> {
     let limit = q.limit.unwrap_or(60).clamp(1, MAX_PAGE);
     let before = q
         .before_at
         .zip(q.before_id)
         .map(|(created_at, id)| messages::MessageCursor { created_at, id });
     let items = read(&r, lib, move |lib| {
-        messages::list_conv_media(lib, messages::ListConvMediaArgs { conv_id: id, before, from: None, limit })
+        if media_only {
+            messages::list_conv_media(lib, messages::ListConvMediaArgs { conv_id, before, from: None, limit })
+        } else {
+            messages::list_messages(lib, messages::ListMessagesArgs { conv_id, before, from: None, limit })
+        }
     })
     .await?;
-    Ok(Json(MediaPage { more: items.len() as i64 == limit, items }).into_response())
+    Ok(Json(MessagePage { more: items.len() as i64 == limit, items }).into_response())
+}
+
+async fn conversation_messages(
+    r: App,
+    Path((lib, id)): Path<(String, i64)>,
+    Query(q): Query<PageArgs>,
+) -> Result<Response, StatusCode> {
+    page_of(r, lib, id, q, false).await
+}
+
+async fn conversation_media(
+    r: App,
+    Path((lib, id)): Path<(String, i64)>,
+    Query(q): Query<PageArgs>,
+) -> Result<Response, StatusCode> {
+    page_of(r, lib, id, q, true).await
 }
 
 // ─── media ──────────────────────────────────────────────────────────────────
 
 async fn thumb(State(r): App, Path((lib, id)): Path<(String, i64)>) -> Result<Response, StatusCode> {
     let found = read(&r, lib, move |lib| thumbs::get(&lib, id)).await?;
+    let (data, mime) = found.ok_or(StatusCode::NOT_FOUND)?;
+    Ok(([(header::CONTENT_TYPE, mime)], data).into_response())
+}
+
+/// The picture the user chose for a conversation, as kept in the library.
+/// Without one the page draws the first letter.
+async fn avatar(State(r): App, Path((lib, id)): Path<(String, i64)>) -> Result<Response, StatusCode> {
+    type Row = (Option<String>, Option<Vec<u8>>, Option<String>);
+    let found = read(&r, lib, move |lib| {
+        let row: Option<Row> = db::with_lib(&lib, |c| {
+            let sql = "SELECT avatar_path, avatar_data, avatar_mime FROM conversations WHERE id = ?1";
+            Ok(c.query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?)
+        })?;
+        let Some((Some(kind), data, mime)) = row else { return Ok(None) };
+        match kind.strip_prefix("media:").and_then(|m| m.parse().ok()) {
+            Some(media) => thumbs::get(&lib, media),
+            None => Ok(data.map(|d| (d, mime.unwrap_or_else(|| "image/webp".into())))),
+        }
+    })
+    .await?;
     let (data, mime) = found.ok_or(StatusCode::NOT_FOUND)?;
     Ok(([(header::CONTENT_TYPE, mime)], data).into_response())
 }
@@ -301,6 +339,7 @@ async fn original(
 async fn preview_jpeg(
     State(r): App,
     Path((lib, id)): Path<(String, i64)>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
     let path = media_file(&r, lib.clone(), id).await?;
@@ -309,7 +348,8 @@ async fn preview_jpeg(
         if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
             return Err(StatusCode::NOT_FOUND);
         }
-        match preview::jpeg(path.clone()).await {
+        let size = if uri.query() == Some("inline") { preview::INLINE } else { preview::FULL };
+        match preview::jpeg(path.clone(), size).await {
             // Decoding takes a moment; the space may have been locked.
             Ok(_) if !r.may_see(&lib) => return Err(StatusCode::NOT_FOUND),
             Ok(data) => return Ok(([(header::CONTENT_TYPE, "image/jpeg")], data).into_response()),

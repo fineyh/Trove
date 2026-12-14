@@ -1,6 +1,6 @@
 import { Lock } from "lucide-react";
 import { cn } from "../../lib/cn";
-import { libraryColor } from "../../stores/libraries";
+import { libraryColor } from "../../lib/libraryColors";
 import { iconFor } from "./libraryIcons";
 
 interface LibraryAvatarProps {

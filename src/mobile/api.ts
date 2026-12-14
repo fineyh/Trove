@@ -8,7 +8,7 @@ export interface Space {
   color: string | null;
 }
 
-export interface MediaPage {
+export interface MessagePage {
   /** Oldest → newest; the first page is the newest one. */
   items: Message[];
   more: boolean;
@@ -20,6 +20,8 @@ export class ApiError extends Error {
     super(`HTTP ${status}`);
   }
 }
+
+export const isUnreachable = (e: unknown) => !(e instanceof ApiError) || e.status === 0;
 
 const TIMEOUT_MS = 8000;
 
@@ -51,11 +53,18 @@ export const listSpaces = () => getJson<Space[]>("/api/spaces");
 
 export const listConversations = (lib: string) => getJson<Conversation[]>(`/api/${lib}/conversations`);
 
-export function listMedia(lib: string, conv: number, before?: Message): Promise<MediaPage> {
+/** Everything in a conversation, or only its files. */
+export type FeedKind = "messages" | "media";
+
+export function listPage(lib: string, conv: number, kind: FeedKind, before?: Message): Promise<MessagePage> {
   const q = before ? `?beforeAt=${before.createdAt}&beforeId=${before.id}` : "";
-  return getJson<MediaPage>(`/api/${lib}/conversations/${conv}/media${q}`);
+  return getJson<MessagePage>(`/api/${lib}/conversations/${conv}/${kind}${q}`);
 }
 
 export const thumbSrc = (lib: string, id: number) => `/m/${lib}/thumb/${id}`;
-export const previewSrc = (lib: string, id: number) => `/m/${lib}/preview/${id}`;
+/** `inline`: big enough inside a conversation; else for the whole screen. */
+export const previewSrc = (lib: string, id: number, inline = false) =>
+  `/m/${lib}/preview/${id}${inline ? "?inline" : ""}`;
 export const mediaSrc = (lib: string, id: number) => `/m/${lib}/media/${id}`;
+/** `version` only keeps an old picture from being shown after a change. */
+export const avatarSrc = (lib: string, id: number, version: number) => `/m/${lib}/avatar/${id}?v=${version}`;

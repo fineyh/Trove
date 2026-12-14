@@ -1,119 +1,312 @@
 import { X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { formatBytes, isImageMedia } from "../lib/media";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { cn } from "../lib/cn";
+import { viewerTime } from "../lib/datetime";
+import { isImageMedia } from "../lib/media";
 import type { MediaPayload, Message } from "../types";
 import * as api from "./api";
+import { pauseAudio } from "./audio";
+import { IconBtn, Spinner } from "./parts";
+import { isAnimated } from "./route";
+import { SLIDE_GAP, Stage } from "./stage";
+import { coverTheme } from "./theme";
+import { Caption, VideoControls } from "./VideoControls";
 
 interface Props {
   lib: string;
-  items: Message[];
+  items: readonly Message[];
   index: number;
+  /** The same picture on the page underneath. */
+  originOf: (id: number) => HTMLElement | null;
   onMove: (index: number) => void;
   onClose: () => void;
   /** Something didn't load: check whether we are still let in. */
   onFailed: () => void;
 }
 
-/** Fullscreen, swiped sideways with the browser's own scroll snapping. Only
- *  the item on screen loads its picture or video; its neighbours show their
- *  thumbnails, the rest are empty slides. */
-export function Viewer({ lib, items, index, onMove, onClose, onFailed }: Props) {
+/** The bars leave a playing video alone after this long. */
+const BARS_MS = 2800;
+
+/** Fullscreen. The item on screen loads its picture or video; the ones next
+ *  to it show their thumbnails. */
+export function Viewer({ lib, items, index, originOf, onMove, onClose, onFailed }: Props) {
+  const current = items[index];
+  const media = current.media!;
+
+  const root = useRef<HTMLDivElement>(null);
+  const touch = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
-  const settle = useRef(0);
+  const shade = useRef<HTMLDivElement>(null);
+  const chrome = useRef<HTMLDivElement>(null);
+  const contents = useRef(new Map<number, HTMLElement>());
 
-  const toIndex = useRef(index);
-  toIndex.current = index;
-  useLayoutEffect(() => {
-    const jump = () => {
-      const el = strip.current;
-      if (el) el.scrollLeft = toIndex.current * el.clientWidth;
-    };
-    jump();
-    // Turning the phone changes the slides' width.
-    window.addEventListener("resize", jump);
-    return () => {
-      window.removeEventListener("resize", jump);
-      window.clearTimeout(settle.current);
-    };
+  const [bars, setBars] = useState(true);
+  const [held, setHeld] = useState(false);
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [tapped] = useState(isAnimated);
+  /** Opened by tapping it, so a video starts right away. Only that once. */
+  const [autoPlay, setAutoPlay] = useState(tapped ? current.id : null);
+
+  const live = useRef({ items, index, id: current.id, originOf, onMove, onClose });
+  live.current = { items, index, id: current.id, originOf, onMove, onClose };
+  const swiped = useRef<1 | -1 | 0>(0);
+
+  // While a picture flies, it isn't on the page at the same time.
+  const hidden = useRef<HTMLElement | null>(null);
+  const showOrigin = useCallback(() => {
+    if (hidden.current) hidden.current.style.opacity = "";
+    hidden.current = null;
   }, []);
+  const takeOrigin = useCallback(() => {
+    showOrigin();
+    const el = live.current.originOf(live.current.id);
+    if (!el) return null;
+    hidden.current = el;
+    el.style.opacity = "0";
+    return { rect: el.getBoundingClientRect(), radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0 };
+  }, [showOrigin]);
 
-  const onScroll = () => {
-    window.clearTimeout(settle.current);
-    settle.current = window.setTimeout(() => {
-      const el = strip.current;
-      if (!el) return;
-      const i = Math.round(el.scrollLeft / el.clientWidth);
-      if (i !== toIndex.current && items[i]) onMove(i);
-    }, 80);
-  };
+  const [stage] = useState(
+    () =>
+      new Stage({
+        strip: () => strip.current,
+        content: () => contents.current.get(live.current.id) ?? null,
+        shade: () => shade.current,
+        chrome: () => chrome.current,
+        canPage: (dir) => live.current.items[live.current.index + dir] !== undefined,
+        page: (dir) => {
+          const { items, index, onMove } = live.current;
+          if (!items[index + dir]) return;
+          swiped.current = dir;
+          onMove(index + dir);
+        },
+        tap: () => setBars((b) => !b),
+        lifted: () => void takeOrigin(),
+        origin: takeOrigin,
+        closed: () => live.current.onClose(),
+      }),
+  );
 
-  const current = items[index].media!;
-  return (
-    <div className="dark fixed inset-0 z-10 bg-black text-white">
-      <div
-        ref={strip}
-        onScroll={onScroll}
-        className="flex h-full snap-x snap-mandatory overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
-      >
-        {items.map((m, i) => (
-          <div key={m.id} className="relative h-full w-full shrink-0 snap-center snap-always">
-            {Math.abs(i - index) <= 1 && (
-              <Slide lib={lib} media={m.media!} active={i === index} onFailed={onFailed} />
-            )}
-          </div>
-        ))}
-      </div>
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start gap-3 bg-gradient-to-b from-black/60 to-transparent pb-6 pl-4 pt-[env(safe-area-inset-top)]">
-        <div className="min-w-0 flex-1 truncate pt-3.5 text-xs leading-4 text-white/80">
-          {current.ext.toUpperCase()} · {formatBytes(current.sizeBytes)}
+  useLayoutEffect(() => {
+    if (tapped) stage.openFrom(takeOrigin());
+    coverTheme(true);
+    const onResize = () => stage.reset();
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      stage.dispose();
+      showOrigin();
+      coverTheme(false);
+    };
+  }, [stage, tapped, takeOrigin, showOrigin]);
+
+  const shownId = useRef(current.id);
+  useLayoutEffect(() => {
+    if (shownId.current === current.id) return;
+    stage.changed(swiped.current, contents.current.get(shownId.current) ?? null);
+    shownId.current = current.id;
+    swiped.current = 0;
+    setAutoPlay(null);
+    showOrigin();
+  }, [current.id, stage, showOrigin]);
+
+  useEffect(() => {
+    const el = touch.current!;
+    const on: Record<string, (e: PointerEvent) => void> = {
+      pointerdown: (e) => {
+        el.setPointerCapture(e.pointerId);
+        stage.down(e);
+      },
+      pointermove: (e) => stage.move(e),
+      pointerup: (e) => stage.up(e),
+      pointercancel: (e) => stage.up(e, true),
+    };
+    const names = Object.keys(on) as "pointerdown"[];
+    names.forEach((n) => el.addEventListener(n, on[n]));
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") stage.close();
+      else if (e.key === "ArrowRight") stage.page(1);
+      else if (e.key === "ArrowLeft") stage.page(-1);
+    };
+    window.addEventListener("keydown", key);
+    return () => {
+      names.forEach((n) => el.removeEventListener(n, on[n]));
+      window.removeEventListener("keydown", key);
+    };
+  }, [stage]);
+
+  useEffect(() => {
+    if (!video) {
+      setPlaying(false);
+      return;
+    }
+    const on = () => {
+      setPlaying(!video.paused && !video.ended);
+      if (!video.paused) pauseAudio();
+      if (video.ended) setBars(true);
+    };
+    on();
+    const names = ["play", "pause", "ended"];
+    names.forEach((n) => video.addEventListener(n, on));
+    return () => names.forEach((n) => video.removeEventListener(n, on));
+  }, [video]);
+  useEffect(() => {
+    if (!playing || !bars || held) return;
+    const t = window.setTimeout(() => setBars(false), BARS_MS);
+    return () => window.clearTimeout(t);
+  }, [playing, bars, held]);
+
+  const when = viewerTime({ takenAt: media.takenAt, takenOffset: media.takenOffset, createdAt: current.createdAt });
+  const caption = current.caption?.trim() || null;
+
+  return createPortal(
+    <div
+      ref={root}
+      role="dialog"
+      aria-label="查看"
+      className="dark fixed inset-0 z-50 select-none overflow-hidden text-white"
+    >
+      <div ref={shade} className="absolute inset-0 bg-black" />
+      <div ref={touch} className="absolute inset-0 touch-none">
+        <div ref={strip} className="absolute inset-0">
+          {[index - 1, index, index + 1]
+            .filter((i) => items[i])
+            .map((i) => (
+              <div
+                key={items[i].id}
+                className="absolute inset-0"
+                style={{ transform: `translateX(calc(${i - index} * (100% + ${SLIDE_GAP}px)))` }}
+              >
+                <Slide
+                  lib={lib}
+                  media={items[i].media!}
+                  active={i === index}
+                  autoPlay={items[i].id === autoPlay}
+                  contentRef={(el) => {
+                    if (el) contents.current.set(items[i].id, el);
+                    else contents.current.delete(items[i].id);
+                  }}
+                  onVideo={setVideo}
+                  onFailed={onFailed}
+                />
+              </div>
+            ))}
         </div>
-        <button
-          type="button"
-          aria-label="关闭"
-          onClick={onClose}
-          className="pointer-events-auto flex h-11 w-11 items-center justify-center"
-        >
-          <X size={24} />
-        </button>
       </div>
-    </div>
+
+      <div ref={chrome} className="pointer-events-none absolute inset-0">
+        {video ? (
+          <VideoControls
+            key={current.id}
+            video={video}
+            durationMs={media.durationMs}
+            visible={bars}
+            caption={caption}
+            root={() => root.current}
+            onHold={setHeld}
+          />
+        ) : (
+          caption && (
+            <div
+              className={cn(
+                "absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent pb-[calc(var(--safe-bottom)+14px)] pt-12 transition-opacity duration-slow",
+                !bars && "opacity-0",
+              )}
+            >
+              <Caption text={caption} />
+            </div>
+          )
+        )}
+        <div
+          className={cn(
+            "absolute inset-x-0 top-0 flex items-center bg-gradient-to-b from-black/60 to-transparent pb-8 pl-[calc(var(--safe-x)+4px)] pr-4 pt-[calc(var(--safe-top)+4px)] transition-opacity duration-slow",
+            !bars && "opacity-0",
+          )}
+        >
+          <IconBtn label="关闭" onClick={() => stage.close()} className={cn(bars && "pointer-events-auto")}>
+            <X size={26} />
+          </IconBtn>
+          <div className="min-w-0 pl-1">
+            <p className="truncate text-base font-semibold leading-5">{when.date}</p>
+            <p className="truncate text-xs text-white/75">{when.time}</p>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
+
+// ─── one item ───────────────────────────────────────────────────────────────
 
 interface SlideProps {
   lib: string;
   media: MediaPayload;
   active: boolean;
+  autoPlay: boolean;
+  contentRef: (el: HTMLElement | null) => void;
+  onVideo: (v: HTMLVideoElement | null) => void;
   onFailed: () => void;
 }
+type InnerProps = SlideProps & { onShape: (w: number, h: number) => void };
 
 const FILL = "absolute inset-0 h-full w-full object-contain";
 
+/** The picture's own box, as large as the screen allows. Zooming, and the
+ *  way back to the page, work on the box, so there are no black edges. */
 function Slide(p: SlideProps) {
-  const { media } = p;
-  if (media.status !== "ok") {
-    return <Failed {...p} text={media.status === "offline" ? "离线" : "缺失"} />;
-  }
-  return isImageMedia(media) ? <Photo {...p} /> : <Video {...p} />;
+  const { media, contentRef } = p;
+  const [shape, setShape] = useState(media.width && media.height ? media.width / media.height : null);
+  const onShape = useCallback((w: number, h: number) => {
+    if (w && h) setShape((old) => (old && Math.abs(old / (w / h) - 1) < 0.02 ? old : w / h));
+  }, []);
+  const gone = media.status === "offline" ? "离线" : media.status === "missing" ? "缺失" : null;
+  const inner = { ...p, onShape };
+  return (
+    <div className="flex h-full w-full items-center justify-center">
+      <div
+        ref={contentRef}
+        className="relative shrink-0 will-change-transform"
+        style={
+          shape
+            ? { aspectRatio: String(shape), width: `min(100%, calc(100dvh * ${shape}))` }
+            : { width: "100%", height: "100%" }
+        }
+      >
+        {gone ? <Failed {...inner} text={gone} /> : isImageMedia(media) ? <Photo {...inner} /> : <Video {...inner} />}
+      </div>
+    </div>
+  );
 }
 
-function Thumb({ lib, media }: { lib: string; media: MediaPayload }) {
-  return media.hasThumb ? <img src={api.thumbSrc(lib, media.id)} alt="" className={FILL} /> : null;
+function Thumb({ lib, media, onShape }: InnerProps) {
+  if (!media.hasThumb) return null;
+  return (
+    <img
+      src={api.thumbSrc(lib, media.id)}
+      alt=""
+      draggable={false}
+      className={FILL}
+      onLoad={(e) => onShape(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+    />
+  );
 }
 
-function Failed({ lib, media, text }: { lib: string; media: MediaPayload; text: string }) {
+function Failed({ text, ...p }: InnerProps & { text: string }) {
   return (
     <>
-      <Thumb lib={lib} media={media} />
+      <Thumb {...p} />
       <div className="absolute inset-0 flex items-center justify-center">
-        <span className="rounded-lg bg-black/70 px-3 py-1.5 text-base">{text}</span>
+        <span className="glass rounded-full px-4 py-2 text-base">{text}</span>
       </div>
     </>
   );
 }
 
-function Photo(p: SlideProps) {
-  const { lib, media, active, onFailed } = p;
+function Photo(p: InnerProps) {
+  const { lib, media, active, onFailed, onShape } = p;
   // Once loaded it stays while this slide is near, so going back is instant.
   const [wanted, setWanted] = useState(active);
   const [shown, setShown] = useState(false);
@@ -125,19 +318,24 @@ function Photo(p: SlideProps) {
   if (failed) return <Failed {...p} text="无法显示" />;
   return (
     <>
-      {!shown && <Thumb lib={lib} media={media} />}
+      {!shown && <Thumb {...p} />}
       {wanted && (
         <img
           src={api.previewSrc(lib, media.id)}
           alt=""
+          draggable={false}
           className={FILL}
-          onLoad={() => setShown(true)}
+          onLoad={(e) => {
+            onShape(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
+            setShown(true);
+          }}
           onError={() => {
             setFailed(true);
             onFailed();
           }}
         />
       )}
+      {wanted && !shown && <Spinner size={30} className="absolute inset-0" />}
     </>
   );
 }
@@ -149,39 +347,51 @@ const VIDEO_ERRORS: Record<number, string> = {
   4: "手机无法播放此格式",
 };
 
-function Video(p: SlideProps) {
-  const { lib, media, active, onFailed } = p;
+function Video(p: InnerProps) {
+  const { lib, media, active, autoPlay, onVideo, onFailed, onShape } = p;
   const [error, setError] = useState<string | null>(null);
-  // Swiping away unmounts the player; leave the connection closed behind it.
+  const [started, setStarted] = useState(false);
   const el = useRef<HTMLVideoElement>(null);
+
   useEffect(() => {
-    if (!active) return;
     const v = el.current;
+    if (!active || error || !v) return;
+    // Set here, not in the markup: swiping away has to close the connection,
+    // and that means taking the address off again.
+    v.src = api.mediaSrc(lib, media.id);
+    onVideo(v);
+    if (autoPlay) void v.play().catch(() => {});
     return () => {
-      if (!v) return;
+      onVideo(null);
+      setStarted(false);
       v.pause();
       v.removeAttribute("src");
       v.load();
     };
-  }, [active]);
+  }, [active, error, autoPlay, lib, media.id, onVideo]);
 
-  if (!active) return <Thumb lib={lib} media={media} />;
   if (error) return <Failed {...p} text={error} />;
-
   return (
-    <video
-      ref={el}
-      src={api.mediaSrc(lib, media.id)}
-      poster={media.hasThumb ? api.thumbSrc(lib, media.id) : undefined}
-      className={FILL}
-      controls
-      playsInline
-      preload="metadata"
-      onError={(e) => {
-        const code = e.currentTarget.error?.code ?? 4;
-        setError(VIDEO_ERRORS[code] ?? `播放失败（${code}）`);
-        onFailed();
-      }}
-    />
+    <>
+      {active && (
+        <video
+          ref={el}
+          className={FILL}
+          playsInline
+          preload="metadata"
+          onLoadedMetadata={(e) => onShape(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
+          onPlaying={() => setStarted(true)}
+          onSeeked={() => setStarted(true)}
+          onError={(e) => {
+            if (!e.currentTarget.getAttribute("src")) return;
+            const code = e.currentTarget.error?.code ?? 4;
+            setError(VIDEO_ERRORS[code] ?? `播放失败（${code}）`);
+            onFailed();
+          }}
+        />
+      )}
+      {/* Over the video until it has a picture of its own. */}
+      {!started && <Thumb {...p} />}
+    </>
   );
 }

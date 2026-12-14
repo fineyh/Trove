@@ -147,7 +147,9 @@ async fn nothing_without_pairing() {
     for p in [
         "/api/spaces".to_string(),
         format!("/api/{l}/conversations"),
+        format!("/api/{l}/conversations/1/messages"),
         format!("/api/{l}/conversations/1/media"),
+        format!("/m/{l}/avatar/1"),
         format!("/m/{l}/thumb/1"),
         format!("/m/{l}/preview/4"),
         format!("/m/{l}/media/1"),
@@ -206,6 +208,16 @@ async fn lists_page_and_carry_no_paths() {
     let (_, _, rest) = f.get(&format!("{p}?limit=3&beforeAt=3&beforeId=3"), &t).await;
     let rest: serde_json::Value = serde_json::from_slice(&rest).unwrap();
     assert_eq!((ids(&rest), rest["more"].as_bool()), (vec![1, 2], Some(false)));
+
+    // Messages include the text ones, which the media list leaves out.
+    db::with_lib(&f.lib, |c| {
+        c.execute("INSERT INTO messages (conv_id, caption, created_at) VALUES (1, '你好', 9)", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let (_, _, all) = f.get(&format!("/api/{}/conversations/1/messages?limit=2", f.lib), &t).await;
+    let all: serde_json::Value = serde_json::from_slice(&all).unwrap();
+    assert_eq!((ids(&all), all["items"][1]["caption"].as_str()), (vec![5, 6], Some("你好")));
 
     let folder = f.dir.file_name().unwrap().to_string_lossy().to_string();
     for text in [list, page.to_string()] {
@@ -327,6 +339,26 @@ async fn only_media_files_are_served() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn avatars_come_from_the_library_only() {
+    let f = fixture(|| true).await;
+    let t = f.paired().await;
+    let p = format!("/m/{}/avatar/1", f.lib);
+    let set = |path: &str, data: Option<&[u8]>| {
+        db::with_lib(&f.lib, |c| {
+            c.execute("UPDATE conversations SET avatar_path = ?1, avatar_data = ?2", rusqlite::params![path, data])?;
+            Ok(())
+        })
+        .unwrap();
+    };
+    assert_eq!(f.get(&p, &t).await.0, 404, "none chosen");
+    set("blob", Some(b"pic"));
+    assert_eq!(f.get(&p, &t).await.2, b"pic");
+    // Left over from before v7: a path on the computer.
+    set(&f.dir.join("x.svg").to_string_lossy(), None);
+    assert_eq!(f.get(&p, &t).await.0, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn domain_names_are_refused() {
     let f = fixture(|| true).await;
     let (status, ..) = f.send("GET / HTTP/1.1\r\nHost: evil.example:47632\r\nConnection: close\r\n\r\n").await;
@@ -342,8 +374,10 @@ async fn app_lock_shuts_everything_but_the_page() {
     assert_eq!(f.get("/", "").await.0, 200);
 }
 
-/// Try the phone's page without the app or a real library: serves the files
-/// in `TROVE_REMOTE_DIR` (and `dist/`) on this computer only.
+/// Try the phone's page without the app or a real library, on this computer
+/// only. Every `<id>.sql` in `TROVE_REMOTE_DIR` is a space: it fills an empty
+/// library whose volume 1 is that folder, and its first line is the name and
+/// colour (`-- name|color`). Thumbnails are in `thumbs/<id>/<media id>.jpg`.
 /// `cargo test remote::tests::demo -- --ignored --nocapture`
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
@@ -351,43 +385,38 @@ async fn demo() {
     let Ok(dir) = std::env::var("TROVE_REMOTE_DIR") else { return };
     let dir = PathBuf::from(dir);
     main_library();
-    db::open_for_test("demo");
-    let mut names: Vec<String> =
-        std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
-    names.sort();
-    // Enough rows to page through, the interesting ones newest.
-    let filler = names.iter().find(|n| n.ends_with(".png")).cloned();
-    let links: Vec<String> = (0..100).filter_map(|i| filler.as_ref().map(|f| format!("{}{f}", "./".repeat(i + 1)))).collect();
-    let files: Vec<(&str, &str)> = links
-        .iter()
-        .chain(&names)
-        .map(|n| {
-            let mime = mime_guess::from_path(n).first_or_octet_stream();
-            let kind = match mime.type_().as_str() {
-                "image" => "image",
-                "video" => "video",
-                "audio" => "audio",
-                _ if n.ends_with(".heic") => "image",
-                _ => "other",
-            };
-            (n.as_str(), kind)
-        })
-        .collect();
-    fill("demo", &dir, &files);
-    if let Ok(thumb) = std::fs::read(dir.join("thumb.jpg")) {
-        db::with_lib("demo", |c| {
+    let mut spaces = Vec::new();
+    for file in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
+        if file.extension().is_none_or(|e| e != "sql") {
+            continue;
+        }
+        let id = file.file_stem().unwrap().to_string_lossy().to_string();
+        let sql = std::fs::read_to_string(&file).unwrap();
+        let (name, color) = sql.lines().next().unwrap().trim_start_matches("-- ").split_once('|').unwrap();
+        spaces.push(Space { name: name.into(), color: Some(color.into()), ..space(&id) });
+        db::open_for_test(&id);
+        db::with_lib(&id, |c| {
             c.execute(
-                "INSERT INTO thumbs SELECT id, ?1, 'image/jpeg', 320, 180, 0 FROM media WHERE kind = 'video'",
-                [thumb],
+                "INSERT INTO volumes (id, platform_id, last_mount, online, created_at) VALUES (1, 'v', ?1, 1, 0)",
+                [dir.to_string_lossy()],
             )?;
+            c.execute_batch(&sql)?;
+            for thumb in std::fs::read_dir(dir.join("thumbs").join(&id)).into_iter().flatten().map(|e| e.unwrap().path()) {
+                let media: i64 = thumb.file_stem().unwrap().to_string_lossy().parse().unwrap();
+                c.execute(
+                    "INSERT INTO thumbs SELECT ?1, ?2, 'image/jpeg', 320, 320, 0",
+                    rusqlite::params![media, std::fs::read(&thumb).unwrap()],
+                )?;
+            }
             Ok(())
         })
         .unwrap();
     }
     let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist");
+    let listed = spaces.clone();
     let remote = Arc::new(Remote::new(
         Arc::new(Auth::new(no_store())),
-        Box::new(|| vec![space("demo")]),
+        Box::new(move || listed.clone()),
         || true,
         Box::new(move |p| {
             let mime = mime_guess::from_path(p).first_or_octet_stream().to_string();
@@ -395,13 +424,13 @@ async fn demo() {
         }),
     ));
     println!("http://localhost:{PORT}/#p={}", remote.auth.new_code());
-    // Lock the space by creating this file, to see what the phone does.
+    // Lock the spaces by creating this file, to see what the phone does.
     let lock = dir.join("lock");
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             if lock.exists() {
-                db::close("demo");
+                spaces.iter().for_each(|s| db::close(&s.id));
                 println!("locked");
                 return;
             }

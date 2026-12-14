@@ -3,12 +3,11 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { MobileApp } from "./MobileApp";
+import { startTheme } from "./theme";
 import "../styles.css";
+import "./mobile.css";
 
-const dark = window.matchMedia("(prefers-color-scheme: dark)");
-const applyTheme = () => document.documentElement.classList.toggle("dark", dark.matches);
-applyTheme();
-dark.addEventListener("change", applyTheme);
+startTheme();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
