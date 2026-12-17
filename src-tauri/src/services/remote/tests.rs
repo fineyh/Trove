@@ -382,6 +382,24 @@ async fn app_lock_shuts_everything_but_the_page() {
     assert_eq!(f.get("/", "").await.0, 200);
 }
 
+/// A phone fetches these when it puts the page on its home screen, maybe
+/// without the cookie and while the app is locked.
+#[tokio::test(flavor = "multi_thread")]
+async fn home_screen_icon_for_anyone() {
+    let f = fixture(|| false).await;
+    let (status, head, body) = f.get("/manifest.webmanifest", "").await;
+    assert_eq!(status, 200);
+    assert!(head.contains("content-type: application/manifest+json"));
+    let m: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    for icon in m["icons"].as_array().unwrap() {
+        let (status, head, png) = f.get(icon["src"].as_str().unwrap(), "").await;
+        assert_eq!(status, 200);
+        assert!(head.contains("content-type: image/png") && png.starts_with(b"\x89PNG"));
+    }
+    assert_eq!(f.get("/icons/apple-touch-icon.png", "").await.0, 200);
+    assert_eq!(f.get("/icons/source-web.svg", "").await.0, 404);
+}
+
 /// Try the phone's page without the app or a real library, on this computer
 /// only. Every `<id>.sql` in `TROVE_REMOTE_DIR` is a space: it fills an empty
 /// library whose volume 1 is that folder, and its first line is the name and

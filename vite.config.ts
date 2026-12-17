@@ -16,7 +16,9 @@ export default defineConfig(async () => ({
       : undefined,
     watch: { ignored: ["**/src-tauri/**"] },
     // mobile.html in a desktop browser talks to the app's own server (ADR-069).
-    proxy: { "/api": "http://127.0.0.1:47632", "/m/": "http://127.0.0.1:47632" },
+    proxy: Object.fromEntries(
+      ["/api", "/m/", "/icons/", "/manifest.webmanifest"].map((p) => [p, "http://127.0.0.1:47632"]),
+    ),
   },
   envPrefix: ["VITE_", "TAURI_ENV_*"],
   build: {

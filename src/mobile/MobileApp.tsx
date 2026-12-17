@@ -38,6 +38,12 @@ const CLOSED: Record<Closed, { icon: LucideIcon; text: string; hint: string }> =
   empty: { icon: MonitorOff, text: "没有可访问的空间", hint: "空间未开放，或已在电脑上锁定" },
 };
 
+// An iPhone keeps a home screen app's cookie apart from Safari's: scanning
+// again pairs Safari, and the app gets it only when added anew.
+if ((navigator as { standalone?: boolean }).standalone) {
+  CLOSED.unpaired.hint = "用相机扫描电脑上的二维码，再从浏览器重新添加到主屏幕";
+}
+
 function closedBy(e: unknown): Closed {
   const status = e instanceof api.ApiError ? e.status : 0;
   if (status === 401) return "unpaired";

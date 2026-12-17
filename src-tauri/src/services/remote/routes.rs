@@ -23,8 +23,8 @@ const COOKIE: &str = "trove_device";
 const MAX_PAGE: i64 = 100;
 
 const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-    img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
-    frame-ancestors 'none'";
+    img-src 'self' data:; media-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; \
+    form-action 'none'; frame-ancestors 'none'";
 
 pub fn router(remote: Arc<Remote>) -> Router {
     let private = Router::new()
@@ -44,6 +44,8 @@ pub fn router(remote: Arc<Remote>) -> Router {
     Router::new()
         .route("/", get(page))
         .route("/assets/{*file}", get(page))
+        .route("/manifest.webmanifest", get(manifest))
+        .route("/icons/{name}", get(icon))
         .merge(behind_the_lock)
         .layer(from_fn_with_state(remote.clone(), envelope))
         .with_state(remote)
@@ -170,6 +172,41 @@ async fn page(State(r): App, uri: Uri) -> Response {
         }
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+// ─── home screen ────────────────────────────────────────────────────────────
+
+/// What a phone needs to put the page on its home screen like an app. The
+/// same for everyone, so nothing here asks who is looking.
+const MANIFEST: &str = r##"{
+  "id": "/",
+  "name": "Trove",
+  "short_name": "Trove",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}"##;
+
+async fn manifest() -> Response {
+    ([(header::CONTENT_TYPE, "application/manifest+json")], MANIFEST).into_response()
+}
+
+/// Drawn from `icons/source-web.svg` by `npm run icons`.
+async fn icon(Path(name): Path<String>) -> Response {
+    let png: &'static [u8] = match name.as_str() {
+        "apple-touch-icon.png" => include_bytes!("../../../icons/web/apple-touch-icon.png"),
+        "icon-192.png" => include_bytes!("../../../icons/web/icon-192.png"),
+        "icon-512.png" => include_bytes!("../../../icons/web/icon-512.png"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, "image/png")], png).into_response()
 }
 
 #[derive(Deserialize)]

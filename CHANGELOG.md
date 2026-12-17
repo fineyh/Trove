@@ -11,7 +11,7 @@ updater notes**. Before running `npm run release x.y.z`, add a matching
 
 ## [Unreleased]
 ### Added
-- **Mobile access**: browse conversations, photos, videos, and recordings from the browser of a phone or tablet. Turn it on in Settings → Mobile access (移动端访问), choose which spaces to open, and scan the code. Files stay on the computer. Both devices must be on the same Wi-Fi. Off by default.
+- **Mobile access**: browse conversations, photos, videos, and recordings from the browser of a phone or tablet. Turn it on in Settings → Mobile access (移动端访问), choose which spaces to open, and scan the code. Files stay on the computer. Both devices must be on the same Wi-Fi. Off by default. Can be added to the home screen.
 
 ## [0.6.0] - 2026-11-23
 ### Added

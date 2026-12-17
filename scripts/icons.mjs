@@ -4,10 +4,11 @@
 //   source-small.svg  32 px and below (simplified art): the small .ico layers,
 //                     32x32.png and Square30x30Logo.png
 //   source-mac.svg    icon.icns (the bubble on a tile, as macOS expects)
+//   source-web.svg    web/, the phone's home screen (served by mobile access)
 //
 // Usage:  npm run icons
 import { execSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,9 +17,13 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const icons = join(root, "src-tauri", "icons");
 const SMALL_MAX = 32;
 
-function generate(source, outDir) {
-  execSync(`npx tauri icon "${join(icons, source)}" -o "${outDir}"`, { cwd: root, stdio: "pipe" });
+function generate(source, outDir, sizes) {
+  const png = sizes ? ` -p ${sizes.join(",")}` : "";
+  execSync(`npx tauri icon "${join(icons, source)}" -o "${outDir}"${png}`, { cwd: root, stdio: "pipe" });
 }
+
+/** Size → the name the phone's page asks for. */
+const WEB = { 180: "apple-touch-icon.png", 192: "icon-192.png", 512: "icon-512.png" };
 
 /** An .ico is a 6-byte header, one 16-byte entry per layer, then the layers. */
 function readIco(path) {
@@ -57,9 +62,13 @@ try {
   generate("source.svg", icons);
   generate("source-small.svg", small);
   generate("source-mac.svg", mac);
+  const web = join(tmp, "web");
+  generate("source-web.svg", web, Object.keys(WEB));
 
   for (const name of ["32x32.png", "Square30x30Logo.png"]) copyFileSync(join(small, name), join(icons, name));
   copyFileSync(join(mac, "icon.icns"), join(icons, "icon.icns"));
+  mkdirSync(join(icons, "web"), { recursive: true });
+  for (const [px, name] of Object.entries(WEB)) copyFileSync(join(web, `${px}x${px}.png`), join(icons, "web", name));
 
   const smallLayers = new Map(readIco(join(small, "icon.ico")).map((l) => [l.px, l]));
   const layers = readIco(join(icons, "icon.ico")).map((l) => (l.px <= SMALL_MAX ? smallLayers.get(l.px) ?? l : l));
